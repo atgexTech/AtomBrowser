@@ -1,0 +1,225 @@
+.startPage {
+  min-height: 100%;
+  padding: clamp(32px, 9vh, 105px) 26px 40px;
+  background:
+    radial-gradient(ellipse at 50% 0%, #173349 0%, transparent 52%), #101720;
+  color: #e6edf7;
+}
+.startContent {
+  max-width: 720px;
+  margin: 0 auto;
+  text-align: center;
+}
+.startMark {
+  width: 66px;
+  height: 66px;
+  margin: 0 auto 15px;
+  display: grid;
+  place-items: center;
+  font:
+    italic 900 48px/1 "Segoe UI",
+    sans-serif;
+  color: #36d5f3;
+  text-shadow: 0 0 28px #23bce85c;
+}
+.startContent h1 {
+  margin: 0;
+  font-size: clamp(29px, 3vw, 43px);
+  letter-spacing: -0.045em;
+}
+.startContent > p {
+  color: #a9b7c9;
+  margin: 9px 0 27px;
+  font-size: 16px;
+}
+.startSearchWrap {
+  position: relative;
+  z-index: 2;
+}
+.startSearch {
+  height: 58px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px 0 18px;
+  border: 1px solid #3c4b60;
+  border-radius: 17px;
+  background: #1d2836;
+  box-shadow: 0 8px 26px #0003;
+  color: #a6b6cb;
+}
+.startSearch:focus-within {
+  border-color: #3ac9e9;
+  box-shadow: 0 0 0 3px #27c8e522;
+}
+.startSearch input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  padding: 0;
+  color: #e6edf7;
+  font-size: 16px;
+}
+.startSearch input:focus-visible {
+  outline: 0;
+}
+.startSearch button {
+  width: 36px;
+  height: 36px;
+  background: #29c5e5;
+  color: #10232e;
+  border-radius: 10px;
+}
+.startSuggestions {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  padding: 6px;
+  border-radius: 12px;
+  background: #202b39;
+  border: 1px solid #3b485b;
+  box-shadow: 0 12px 30px #0005;
+}
+.startSuggestions button {
+  width: 100%;
+  padding: 9px 12px;
+  text-align: left;
+  justify-content: flex-start;
+  border-radius: 8px;
+}
+.startSuggestions button.highlight {
+  background: #314154;
+}
+.startSuggestions span,
+.startSuggestions small {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.startSuggestions small {
+  color: #a1afc2;
+  font-size: 12px;
+}
+.startEngine {
+  margin: 11px 0 32px;
+  color: #92a3b8;
+  font-size: 12px;
+}
+.startLinks {
+  text-align: left;
+  border-top: 1px solid #2c3949;
+  padding-top: 18px;
+}
+.startLinksHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.startLinksHead h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: #b7c4d5;
+}
+.startLinksHead button {
+  color: #9eacc0;
+  padding: 6px;
+  border-radius: 7px;
+}
+.startTiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+  gap: 8px;
+}
+.startTile {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 4px;
+  border-radius: 12px;
+}
+.startTile > span {
+  width: 47px;
+  height: 47px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: #202d3c;
+  border: 1px solid #334255;
+  color: #9db1c7;
+}
+.startTile small {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #c1ccda;
+  font-size: 12px;
+}
+.siteIcon {
+  display: block;
+  object-fit: contain;
+  flex: none;
+}
+.light .startPage {
+  background:
+    radial-gradient(ellipse at 50% 0%, #d2eaf5, transparent 55%), #edf2f8;
+  color: #273649;
+}
+.light .startContent > p,
+.light .startEngine,
+.light .startLinksHead h2,
+.light .startTile small {
+  color: #53677d;
+}
+.light .startSearch,
+.light .startSuggestions,
+.light .startTile > span {
+  background: #f9fbff;
+  border-color: #c4cfdd;
+  color: #41566d;
+}
+.light .startSearch input {
+  color: #273649;
+}
+@media (max-width: 1050px) {
+  .startPage {
+    padding-inline: 16px;
+  }
+  .startTiles {
+    grid-template-columns: repeat(auto-fill, minmax(65px, 1fr));
+  }
+}
+.findBar,
+.zoomControls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.findBar {
+  flex: none;
+  justify-content: flex-end;
+  padding: 6px 15px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.findBar input {
+  width: min(320px, 45vw);
+  padding: 6px 9px;
+}
+.findBar span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.findBar button,
+.zoomControls button {
+  padding: 6px 9px;
+  border-radius: 7px;
+}

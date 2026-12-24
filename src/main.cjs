@@ -1,0 +1,2872 @@
+const {
+  app,
+  BrowserWindow,
+  WebContentsView,
+  ipcMain,
+  session,
+  Menu,
+  dialog,
+  shell,
+  clipboard,
+  nativeTheme,
+} = require("electron");
+const fs = require("node:fs");
+const path = require("node:path");
+const { randomUUID } = require("node:crypto");
+if (process.env.ATOM_SMOKE) {
+  const dir = path.join(process.cwd(), ".smoke-data");
+  fs.mkdirSync(dir, { recursive: true });
+  app.setPath("userData", dir);
+  fs.writeFileSync(
+    path.join(dir, "last-smoke-result.json"),
+    JSON.stringify({ status: "running" }),
+  );
+}
+function smokeResult(result) {
+  if (process.env.ATOM_SMOKE)
+    fs.writeFileSync(
+      path.join(process.cwd(), ".smoke-data", "last-smoke-result.json"),
+      JSON.stringify(result, null, 2),
+    );
+}
+const { home, normalize, tab, initial, engines } = require("./core.cjs");
+const { originOf, loadFavicon } = require("./favicon.cjs");
+const {
+  tools: agentTools,
+  validateStep,
+  parsePlan,
+} = require("./agent-tools.cjs");
+const { requestHttp } = require("./http-client.cjs");
+const { importBookmarks, exportBookmarks } = require("./bookmarks.cjs");
+const knowledge = require("./knowledge.cjs");
+const chat = require("./chat-runtime.cjs");
+const { seedShortcuts, sanitizeShortcuts } = require("./shortcuts.cjs");
+const { historyCutoff } = require("./history.cjs");
+const { scrollbarCss } = require("./scrollbars.cjs");
+const { GitHubUpdater } = require("./github-updater.cjs");
+const updateConfig = require("./update-config.json");
+const extensions = require("./extensions.cjs");
+const { exportTheme, importTheme } = require("./appearance.cjs");
+const {
+  defaults: browserDefaults,
+  browserPatch,
+  networkDecision,
+} = require("./browser-settings.cjs");
+const hasInstanceLock = process.env.ATOM_SMOKE
+  ? true
+  : app.requestSingleInstanceLock();
+if (!hasInstanceLock) app.quit();
+app.on("second-instance", () => {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+});
+let win,
+  state,
+  filename,
+  bounds = { x: 0, y: 0, width: 0, height: 0 },
+  visible = true,
+  views = new Map(),
+  apiKey = "",
+  controller = null,
+  agentController = null,
+  httpController = null,
+  logs = [];
+let updater = null;
+const watchedSessions = new WeakSet();
+const extensionSessions = new WeakMap();
+const extensionLoads = new WeakMap();
+const extensionPopups = new Map();
+const configuredSessions = new WeakSet();
+const temporaryPermissions = new WeakMap();
+const downloadItems = new Map();
+const scrollbarStyles = new WeakMap();
+async function applyWebScrollbar(wc) {
+  if (wc.isDestroyed() || !/^https?:\/\//i.test(wc.getURL())) return;
+  const previous = scrollbarStyles.get(wc),
+    revision = {};
+  scrollbarStyles.set(wc, revision);
+  if (previous?.key) {
+    try {
+      await wc.removeInsertedCSS(previous.key);
+    } catch {}
+  }
+  if (scrollbarStyles.get(wc) !== revision || wc.isDestroyed()) return;
+  try {
+    const dark =
+      state.settings.theme === "system"
+        ? nativeTheme.shouldUseDarkColors
+        : state.settings.theme !== "light";
+    const key = await wc.insertCSS(scrollbarCss(state.settings, dark), {
+      cssOrigin: "user",
+    });
+    if (scrollbarStyles.get(wc) !== revision) {
+      try {
+        await wc.removeInsertedCSS(key);
+      } catch {}
+    } else revision.key = key;
+  } catch {}
+}
+function refreshWebScrollbars() {
+  for (const view of views.values()) applyWebScrollbar(view.webContents);
+}
+function configureNetwork(ses) {
+  ses.webRequest.onBeforeRequest((details, callback) =>
+    callback(networkDecision(details, state.settings)),
+  );
+  ses.webRequest.onBeforeSendHeaders((details, callback) => {
+    const headers = { ...details.requestHeaders };
+    if (state.settings.doNotTrack) headers.DNT = "1";
+    callback({ requestHeaders: headers });
+  });
+}
+function toggleSidebar() {
+  state.settings.sidebarMode =
+    state.settings.sidebarMode === "hidden"
+      ? state.settings.sidebarLastMode || "full"
+      : "hidden";
+  publish();
+}
+function showPanel(name) {
+  win.webContents.focus();
+  win.webContents.send("atom:open-panel", name);
+}
+function showTabMenu(id) {
+  const owner = ws(),
+    t = owner.tabs.find((x) => x.id === id);
+  if (!t) return;
+  const destinations = state.workspaces.filter((w) => w !== owner);
+  const items = [
+    { label: "Дублировать", click: () => add(t.url, t.private) },
+    {
+      label: t.pinned ? "Открепить" : "Закрепить",
+      click: () => {
+        t.pinned = !t.pinned;
+        publish();
+      },
+    },
+    {
+      label: t.muted ? "Включить звук" : "Выключить звук",
+      click: () => {
+        t.muted = !t.muted;
+        views.get(id)?.webContents.setAudioMuted(t.muted);
+        publish();
+      },
+    },
+    {
+      label: "Добавить в группу",
+      click: () => {
+        select(id);
+        showPanel("Группа вкладок");
+      },
+    },
+  ];
+  if (!t.private && destinations.length)
+    items.push({
+      label: "Переместить в пространство",
+      submenu: destinations.map((target) => ({
+        label: target.name,
+        click: () => {
+          if (ws() !== owner || !state.workspaces.includes(target)) return;
+          removeView(id);
+          owner.tabs = owner.tabs.filter((x) => x.id !== id);
+          target.tabs.push(t);
+          if (!owner.tabs.length) owner.tabs.push(tab());
+          if (owner.active === id) owner.active = owner.tabs[0].id;
+          ensure(active());
+          publish();
+        },
+      })),
+    });
+  items.push(
+    { type: "separator" },
+    { label: "Закрыть вкладку", enabled: !t.pinned, click: () => close(id) },
+  );
+  Menu.buildFromTemplate(items).popup({ window: win });
+}
+function printPage() {
+  const wc = views.get(active()?.id)?.webContents;
+  if (!wc) throw Error("Печать доступна для веб-страниц");
+  wc.print({});
+}
+function configurePermissions(ses, owner, privateTab) {
+  if (configuredSessions.has(ses)) return;
+  configuredSessions.add(ses);
+  configureNetwork(ses);
+  const temporary = new Map();
+  temporaryPermissions.set(ses, temporary);
+  const keyFor = (url, p) => {
+    try {
+      const u = new URL(url);
+      return ["http:", "https:"].includes(u.protocol)
+        ? u.origin + " | " + p
+        : null;
+    } catch {
+      return null;
+    }
+  };
+  ses.setPermissionCheckHandler((wc, p, origin, details) => {
+    const permission =
+      p === "media" ? p + ":" + (details.mediaType || "unknown") : p;
+    const key = keyFor(
+      details.securityOrigin || origin || wc?.getURL(),
+      permission,
+    );
+    return (
+      !!key &&
+      (temporary.get(key) === true ||
+        (!privateTab && owner.permissions?.[key] === true))
+    );
+  });
+  ses.setPermissionRequestHandler(async (wc, p, callback, details) => {
+    const kinds =
+      p === "media"
+        ? details.mediaTypes?.length
+          ? details.mediaTypes
+          : ["unknown"]
+        : [null];
+    const keys = kinds.map((kind) =>
+      keyFor(
+        details.securityOrigin || details.requestingUrl || wc.getURL(),
+        kind ? p + ":" + kind : p,
+      ),
+    );
+    if (
+      keys.some((key) => !key) ||
+      !["media", "geolocation", "notifications", "clipboard-read"].includes(
+        p,
+      ) ||
+      views.get(active()?.id)?.webContents !== wc
+    ) {
+      callback(false);
+      return;
+    }
+    const known = keys.map(
+      (key) =>
+        temporary.get(key) ??
+        (!privateTab ? owner.permissions?.[key] : undefined),
+    );
+    if (
+      known.every((value) => value === true) ||
+      known.some((value) => value === false)
+    ) {
+      callback(known.every((value) => value === true));
+      return;
+    }
+    try {
+      const a = await dialog.showMessageBox(win, {
+        type: "question",
+        buttons: privateTab
+          ? ["Запретить", "Разрешить на время сеанса"]
+          : ["Запретить", "Разрешить на время сеанса", "Всегда разрешать"],
+        defaultId: 0,
+        cancelId: 0,
+        message: "Разрешить доступ?",
+        detail: keys.join("\n"),
+      });
+      const allow = a.response !== 0;
+      if (a.response === 2 && !privateTab) {
+        owner.permissions ??= {};
+        for (const key of keys) owner.permissions[key] = true;
+        publish();
+      } else for (const key of keys) temporary.set(key, allow);
+      callback(allow);
+    } catch {
+      callback(false);
+    }
+  });
+}
+const ws = () =>
+  state.workspaces.find((w) => w.id === state.current) || state.workspaces[0];
+const active = () => ws().tabs.find((t) => t.id === ws().active);
+async function loadExtensionFor(owner, ext) {
+  const ses = session.fromPartition("persist:atom-" + owner.id);
+  const existing = ses.extensions
+    .getAllExtensions()
+    .find((x) => x.path === ext.path);
+  let pending = extensionLoads.get(ses);
+  if (!pending) {
+    pending = new Map();
+    extensionLoads.set(ses, pending);
+  }
+  if (!existing && !pending.has(ext.path)) {
+    const loading = ses.extensions
+      .loadExtension(ext.path)
+      .finally(() => pending.delete(ext.path));
+    pending.set(ext.path, loading);
+  }
+  const loaded = existing || (await pending.get(ext.path));
+  ext.runtimeId = loaded.id;
+  if (loaded.name && !loaded.name.startsWith("__MSG_")) ext.name = loaded.name;
+  ext.compatibility = extensions.compatibilityNotes(loaded.manifest || {});
+  delete ext.error;
+  return loaded;
+}
+function loadWorkspaceExtensions(owner) {
+  const ses = session.fromPartition("persist:atom-" + owner.id);
+  if (extensionSessions.has(ses)) return;
+  const generation = {};
+  extensionSessions.set(ses, generation);
+  (async () => {
+    for (const ext of owner.extensions || [])
+      if (ext.enabled !== false) {
+        if (extensionSessions.get(ses) !== generation) return;
+        try {
+          const loaded = await loadExtensionFor(owner, ext);
+          if (extensionSessions.get(ses) !== generation) {
+            if (
+              !extensionSessions.has(ses) &&
+              ses.extensions.getExtension(loaded.id)
+            )
+              ses.extensions.removeExtension(loaded.id);
+            return;
+          }
+        } catch (e) {
+          ext.error = String(e.message).slice(0, 300);
+        }
+      }
+    if (
+      extensionSessions.get(ses) === generation &&
+      win &&
+      !win.isDestroyed() &&
+      owner.extensions?.length
+    )
+      publish();
+  })();
+}
+function unloadWorkspaceExtensions(owner) {
+  const ses = session.fromPartition("persist:atom-" + owner.id);
+  extensionSessions.delete(ses);
+  for (const ext of owner.extensions || []) {
+    const popup = extensionPopups.get(ext.id);
+    if (popup && !popup.isDestroyed()) popup.close();
+    if (ext.runtimeId && ses.extensions.getExtension(ext.runtimeId))
+      ses.extensions.removeExtension(ext.runtimeId);
+  }
+}
+async function installExtension(kind, value) {
+  const owner = ws(),
+    root = app.getPath("userData");
+  let source, bundle;
+  if (kind === "folder" || kind === "file") {
+    const pick = await dialog.showOpenDialog(
+      win,
+      kind === "folder"
+        ? { properties: ["openDirectory"], title: "Папка расширения" }
+        : {
+            properties: ["openFile"],
+            filters: [{ name: "Расширения", extensions: ["crx", "zip"] }],
+          },
+    );
+    if (pick.canceled) return;
+    source = pick.filePaths[0];
+    if (kind === "file") {
+      if (fs.statSync(source).size > extensions.MAX_ARCHIVE)
+        throw Error("Пакет слишком большой");
+      const bytes = fs.readFileSync(source);
+      bundle =
+        bytes.toString("ascii", 0, 4) === "Cr24"
+          ? extensions.unpackCrx(bytes)
+          : { archive: bytes };
+    }
+  } else {
+    const id = extensions.storeId(value);
+    bundle = await extensions.downloadStore(
+      id,
+      process.versions.chrome || "140.0.0.0",
+    );
+  }
+  if (!state.workspaces.includes(owner)) throw Error("Пространство удалено");
+  const dir = extensions.stage(root, owner.id);
+  let installed = false;
+  try {
+    if (kind === "folder") extensions.copyFolder(source, dir);
+    else extensions.unpackZip(bundle.archive, dir);
+    const manifest = extensions.readManifest(dir);
+    const name = extensions.extensionName(dir, manifest);
+    if (bundle?.key) {
+      manifest.key = bundle.key;
+      fs.writeFileSync(
+        path.join(dir, "manifest.json"),
+        JSON.stringify(manifest, null, 2),
+      );
+    }
+    const permissions = [
+      ...(manifest.permissions || []),
+      ...(manifest.host_permissions || []),
+      ...(manifest.content_scripts || []).flatMap((x) => x.matches || []),
+    ];
+    const answer = await dialog.showMessageBox(win, {
+      type: "warning",
+      buttons: ["Отмена", "Установить"],
+      defaultId: 0,
+      cancelId: 0,
+      message: "Установить " + name + "?",
+      detail: `Пространство · ${owner.name}\nВерсия · ${manifest.version}\n${bundle?.id ? "Подпись разработчика проверена · " + bundle.id : "Локальный пакет без проверки подписи"}\nРазрешения и сайты\n${permissions.slice(0, 30).join("\n") || "Не указаны"}\n${extensions.compatibilityNotes(manifest).join("\n")}`,
+    });
+    if (answer.response !== 1 || !state.workspaces.includes(owner)) return;
+    if (bundle?.id && owner.extensions?.some((x) => x.storeId === bundle.id))
+      throw Error("Это расширение уже установлено");
+    const ext = {
+      id: randomUUID(),
+      name,
+      version: manifest.version,
+      path: dir,
+      managed: true,
+      enabled: true,
+      pinned: true,
+      icon: extensions.extensionIcon(dir, manifest),
+      storeId: bundle?.id || "",
+      permissions,
+    };
+    const loaded = await loadExtensionFor(owner, ext);
+    if (!state.workspaces.includes(owner)) {
+      session
+        .fromPartition("persist:atom-" + owner.id)
+        .extensions.removeExtension(loaded.id);
+      throw Error("Пространство удалено");
+    }
+    if (owner !== ws()) {
+      session
+        .fromPartition("persist:atom-" + owner.id)
+        .extensions.removeExtension(loaded.id);
+      delete ext.runtimeId;
+    }
+    owner.extensions = [...(owner.extensions || []), ext];
+    installed = true;
+    publish();
+  } finally {
+    if (!installed) extensions.removeManaged(root, owner.id, dir);
+  }
+}
+async function openExtensionPopup(id) {
+  const owner = ws(),
+    ext = owner.extensions?.find((x) => x.id === id && x.enabled !== false);
+  if (!ext) throw Error("Расширение не включено");
+  const ses = session.fromPartition("persist:atom-" + owner.id),
+    loaded = ses.extensions.getExtension(ext.runtimeId);
+  if (!loaded) throw Error("Расширение не загружено");
+  const popup =
+    loaded.manifest.action?.default_popup ||
+    loaded.manifest.browser_action?.default_popup ||
+    loaded.manifest.page_action?.default_popup;
+  if (!popup || typeof popup !== "string")
+    throw Error("У расширения нет окна действий");
+  const url = new URL(popup, loaded.url);
+  if (url.protocol !== "chrome-extension:" || url.hostname !== loaded.id)
+    throw Error("Недопустимый адрес расширения");
+  const old = extensionPopups.get(id);
+  if (old && !old.isDestroyed()) {
+    old.focus();
+    return;
+  }
+  const popupWin = new BrowserWindow({
+    parent: win,
+    show: false,
+    width: 380,
+    height: 480,
+    minWidth: 250,
+    minHeight: 180,
+    title: ext.name,
+    webPreferences: {
+      session: ses,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  extensionPopups.set(id, popupWin);
+  popupWin.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  popupWin.webContents.on("will-navigate", (event) => {
+    try {
+      const dest = new URL(event.url);
+      if (dest.protocol !== "chrome-extension:" || dest.hostname !== loaded.id)
+        event.preventDefault();
+    } catch {
+      event.preventDefault();
+    }
+  });
+  popupWin.on("closed", () => extensionPopups.delete(id));
+  try {
+    await popupWin.loadURL(url.href);
+    if (!popupWin.isDestroyed() && !process.env.ATOM_SMOKE) popupWin.show();
+    return popupWin;
+  } catch (e) {
+    if (!popupWin.isDestroyed()) popupWin.close();
+    throw e;
+  }
+}
+const knowledgeFor = (id = ws().id) =>
+  knowledge.knowledgeStore(app.getPath("userData"), id);
+async function embedding(input, model, settings, key, signal) {
+  const res = await fetch(settings.endpoint + "/embeddings", {
+    method: "POST",
+    redirect: "error",
+    signal,
+    headers: {
+      "Content-Type": "application/json",
+      ...(key ? { Authorization: "Bearer " + key } : {}),
+    },
+    body: JSON.stringify({ model, input }),
+  });
+  if (!res.ok) throw Error("Провайдер embeddings вернул HTTP " + res.status);
+  const data = await res.json();
+  const vectors = (data.data || [])
+    .sort((a, b) => a.index - b.index)
+    .map((x) => x.embedding);
+  if (
+    vectors.length !== input.length ||
+    vectors.some(
+      (v) =>
+        !Array.isArray(v) ||
+        !v.length ||
+        v.length > 8192 ||
+        v.some((n) => !Number.isFinite(n)),
+    )
+  )
+    throw Error("Некорректный ответ embeddings");
+  return vectors;
+}
+function save() {
+  try {
+    const disk = {
+      ...state,
+      workspaces: state.workspaces.map((w) => {
+        chat.ensureThreads(w);
+        const tabs = w.tabs.filter((t) => !t.private);
+        if (!tabs.length) tabs.push(tab("atom://new"));
+        return {
+          ...w,
+          conversations: undefined,
+          tabs,
+          active: tabs.some((t) => t.id === w.active) ? w.active : tabs[0].id,
+        };
+      }),
+    };
+    const tmp = filename + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify(disk, null, 2));
+    fs.renameSync(tmp, filename);
+  } catch (e) {
+    console.error(e);
+  }
+}
+function snapshot() {
+  chat.ensureThreads(ws());
+  return {
+    ...state,
+    workspaces: state.workspaces.map((w) => ({
+      ...w,
+      threads: undefined,
+      conversations: undefined,
+    })),
+    chatThreads: (ws().threads || []).map(({ id, title, updatedAt }) => ({
+      id,
+      title,
+      updatedAt,
+    })),
+    current: ws().id,
+    notes: ws().notes || "",
+    conversations: ws().conversations || [],
+    bookmarks: ws().bookmarks || [],
+    history: ws().history || [],
+    logs,
+    hasKey: !!apiKey,
+    update: updater?.status() || null,
+    effectiveTheme:
+      state.settings.theme === "system"
+        ? nativeTheme.shouldUseDarkColors
+          ? "dark"
+          : "light"
+        : state.settings.theme,
+  };
+}
+function publish() {
+  save();
+  if (win && !win.isDestroyed()) win.webContents.send("atom:state", snapshot());
+  layout();
+}
+function layout() {
+  for (const [id, v] of views) {
+    const show =
+      visible &&
+      active()?.id === id &&
+      !active()?.error &&
+      bounds.width > 0 &&
+      bounds.height > 0;
+    v.setVisible(show);
+    if (show) v.setBounds(bounds);
+  }
+}
+function removeView(id) {
+  const v = views.get(id);
+  if (v) {
+    win.contentView.removeChildView(v);
+    v.webContents.close();
+    views.delete(id);
+  }
+}
+function pushTrail(t, url) {
+  if (!Array.isArray(t.trail)) {
+    t.trail = [t.url];
+    t.cursor = 0;
+  }
+  if (t.trail[t.cursor] === url) return;
+  t.trail = t.trail.slice(0, t.cursor + 1);
+  t.trail.push(url);
+  t.cursor = t.trail.length - 1;
+}
+function watchDownloads(partition) {
+  const ses = session.fromPartition(partition);
+  if (watchedSessions.has(ses)) return;
+  watchedSessions.add(ses);
+  ses.on("will-download", (_, item) => {
+    const entry = {
+      id: randomUUID(),
+      name: item.getFilename(),
+      url: item.getURL(),
+      status: "progress",
+      at: Date.now(),
+    };
+    state.downloads = [entry, ...(state.downloads || [])].slice(0, 200);
+    downloadItems.set(entry.id, item);
+    if (!state.settings.askDownload) {
+      const configured = state.settings.downloadDir;
+      const dir =
+        configured &&
+        fs.existsSync(configured) &&
+        fs.statSync(configured).isDirectory()
+          ? configured
+          : app.getPath("downloads");
+      const name = path.basename(item.getFilename()),
+        ext = path.extname(name),
+        stem = name.slice(0, name.length - ext.length);
+      let destination = path.join(dir, name),
+        index = 1;
+      while (fs.existsSync(destination))
+        destination = path.join(dir, `${stem} (${index++})${ext}`);
+      item.setSavePath(destination);
+    } else if (
+      state.settings.downloadDir &&
+      fs.existsSync(state.settings.downloadDir)
+    ) {
+      item.setSaveDialogOptions({
+        defaultPath: path.join(
+          state.settings.downloadDir,
+          path.basename(item.getFilename()),
+        ),
+      });
+    }
+    publish();
+    item.once("done", (_, status) => {
+      downloadItems.delete(entry.id);
+      entry.status = status;
+      entry.path = item.getSavePath();
+      publish();
+    });
+  });
+}
+function ensure(t) {
+  if (t && !t.private) seedShortcuts(ws());
+  if (t && !t.private) loadWorkspaceExtensions(ws());
+  if (!t || t.url.startsWith("atom://")) return;
+  let v = views.get(t.id);
+  if (v) return v;
+  delete t.error;
+  const partition = t.private
+    ? "atom-private-" + t.id
+    : "persist:atom-" + ws().id;
+  if (!t.private) watchDownloads(partition);
+  const ses = session.fromPartition(partition);
+  configurePermissions(ses, ws(), !!t.private);
+  v = new WebContentsView({
+    webPreferences: {
+      partition,
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  views.set(t.id, v);
+  win.contentView.addChildView(v);
+  v.setVisible(false);
+  const wc = v.webContents;
+  wc.on("dom-ready", () => applyWebScrollbar(wc));
+  wc.setZoomFactor(t.zoom || state.settings.defaultZoom || 1);
+  wc.setAudioMuted(!!t.muted);
+  delete t.discarded;
+  const owner = ws();
+  let historyEntryId = "";
+  const cachedIcon = owner.siteIcons?.[originOf(t.url)];
+  if (!t.private && cachedIcon) t.icon = cachedIcon;
+  wc.on("page-favicon-updated", async (_, candidates) => {
+    const origin = originOf(wc.getURL());
+    if (!origin) return;
+    const icon = await loadFavicon(ses, candidates, origin);
+    if (
+      !icon ||
+      t.icon === icon ||
+      views.get(t.id) !== v ||
+      originOf(t.url) !== origin ||
+      wc.isDestroyed()
+    )
+      return;
+    t.icon = icon;
+    if (!t.private) {
+      owner.siteIcons ??= {};
+      owner.siteIcons[origin] = icon;
+      const keys = Object.keys(owner.siteIcons);
+      if (keys.length > 250) delete owner.siteIcons[keys[0]];
+    }
+    publish();
+  });
+  wc.setWindowOpenHandler(({ url }) => {
+    try {
+      add(normalize(url), t.private);
+    } catch {}
+    return { action: "deny" };
+  });
+  wc.on("context-menu", (_, params) => {
+    const items = [];
+    const safeUrl = (value) => {
+      try {
+        return originOf(value) ? normalize(value) : "";
+      } catch {
+        return "";
+      }
+    };
+    const link = safeUrl(params.linkURL),
+      image = safeUrl(params.srcURL);
+    if (link) {
+      items.push({
+        label: "Открыть ссылку в новой вкладке",
+        click: () => add(link, t.private),
+      });
+      items.push({
+        label: "Копировать адрес ссылки",
+        click: () => clipboard.writeText(link),
+      });
+    }
+    if (image && params.mediaType === "image") {
+      items.push({
+        label: "Открыть изображение",
+        click: () => add(image, t.private),
+      });
+      items.push({
+        label: "Сохранить изображение",
+        click: () => wc.downloadURL(image),
+      });
+    }
+    if (params.isEditable) {
+      items.push({
+        label: "Вырезать",
+        enabled: params.editFlags.canCut,
+        click: () => wc.cut(),
+      });
+      items.push({
+        label: "Копировать",
+        enabled: params.editFlags.canCopy,
+        click: () => wc.copy(),
+      });
+      items.push({
+        label: "Вставить",
+        enabled: params.editFlags.canPaste,
+        click: () => wc.paste(),
+      });
+    } else if (params.selectionText?.trim()) {
+      items.push({ label: "Копировать", click: () => wc.copy() });
+      items.push({
+        label: "Искать выделенное",
+        click: () =>
+          add(
+            normalize(
+              params.selectionText.trim().slice(0, 1000),
+              state.settings.searchEngine,
+            ),
+            t.private,
+          ),
+      });
+    }
+    if (items.length) items.push({ type: "separator" });
+    items.push({
+      label: "Назад",
+      click: () => {
+        if (active()?.id === t.id) traverse(-1);
+      },
+    });
+    items.push({
+      label: "Вперёд",
+      click: () => {
+        if (active()?.id === t.id) traverse(1);
+      },
+    });
+    items.push({ label: "Обновить", click: () => wc.reload() });
+    items.push({ type: "separator" });
+    items.push({
+      label: "Исследовать элемент",
+      click: () => wc.inspectElement(params.x, params.y),
+    });
+    Menu.buildFromTemplate(items).popup({ window: win });
+  });
+  wc.on("found-in-page", (_, result) => {
+    if (active()?.id === t.id && win && !win.isDestroyed())
+      win.webContents.send("atom:find-result", {
+        matches: result.matches,
+        active: result.activeMatchOrdinal,
+      });
+  });
+  wc.on("before-input-event", (event, input) => {
+    if (input.type !== "keyDown") return;
+    if (input.alt && ["Left", "Right"].includes(input.key)) {
+      event.preventDefault();
+      traverse(input.key === "Left" ? -1 : 1);
+      return;
+    }
+    if (input.alt && input.key === "Home") {
+      event.preventDefault();
+      navigate(state.settings.homeUrl);
+      return;
+    }
+    if (input.key === "Escape" && wc.isLoading()) {
+      wc.stop();
+      return;
+    }
+    if (input.key === "F12") {
+      event.preventDefault();
+      wc.openDevTools({ mode: "detach" });
+      return;
+    }
+    if (!(input.control || input.meta)) return;
+    const key = input.key.toLowerCase();
+    if (key === "a" && input.shift) {
+      event.preventDefault();
+      showPanel("Вкладки");
+      return;
+    }
+    if (key === "s" && input.shift) {
+      event.preventDefault();
+      toggleSidebar();
+      return;
+    }
+    if (key === ",") {
+      event.preventDefault();
+      win.webContents.focus();
+      win.webContents.send("atom:open-settings");
+      return;
+    }
+    if (["h", "j"].includes(key)) {
+      event.preventDefault();
+      showPanel(key === "h" ? "История" : "Загрузки");
+      return;
+    }
+    if (key === "delete" && input.shift) {
+      event.preventDefault();
+      showPanel("Настройки приватности");
+      return;
+    }
+    if (/^[1-9]$/.test(key)) {
+      event.preventDefault();
+      const tabs = ws().tabs;
+      const target = key === "9" ? tabs.at(-1) : tabs[Number(key) - 1];
+      if (target) select(target.id);
+      return;
+    }
+    if (key === "r" && input.shift) {
+      event.preventDefault();
+      wc.reloadIgnoringCache();
+      return;
+    }
+    if (key === "p") {
+      event.preventDefault();
+      if (active()?.id === t.id) printPage();
+      return;
+    }
+    if (key === "tab") {
+      event.preventDefault();
+      cycleTab(input.shift ? -1 : 1);
+      return;
+    }
+    if (key === "n" && input.shift) {
+      event.preventDefault();
+      add(home, true);
+      return;
+    }
+    if (!["l", "t", "w", "f", "d", "r", "+", "=", "-", "0"].includes(key))
+      return;
+    event.preventDefault();
+    if (key === "f") {
+      win.webContents.focus();
+      win.webContents.send("atom:open-find");
+    } else if (key === "d") {
+      if (active()?.id === t.id) toggleBookmark();
+    } else if (key === "r") wc.reload();
+    else if (["+", "=", "-", "0"].includes(key)) {
+      if (active()?.id === t.id)
+        setZoom(
+          key === "0"
+            ? state.settings.defaultZoom
+            : (t.zoom || state.settings.defaultZoom || 1) +
+                (key === "-" ? -0.1 : 0.1),
+        );
+    } else if (key === "l") {
+      win.webContents.focus();
+      win.webContents.send("atom:focus-address");
+    } else if (key === "t") {
+      if (input.shift) {
+        const t = ws().closed?.pop();
+        if (t) add(t.url);
+      } else add();
+    } else close(t.id);
+  });
+  const validateNavigation = (event) => {
+    try {
+      if (!/^https?:\/\//i.test(event.url)) throw Error("Недопустимый URL");
+      normalize(event.url);
+    } catch {
+      event.preventDefault();
+    }
+  };
+  wc.on("will-navigate", validateNavigation);
+  wc.on("will-redirect", validateNavigation);
+  const update = (url) => {
+    if (url && !url.startsWith("atom://")) {
+      if (originOf(t.url) !== originOf(url)) {
+        delete t.icon;
+        if (!t.private && owner.siteIcons?.[originOf(url)])
+          t.icon = owner.siteIcons[originOf(url)];
+      }
+      pushTrail(t, url);
+      t.url = url;
+      t.title = wc.getTitle() || url;
+      if (!t.private) {
+        historyEntryId = randomUUID();
+        owner.history = [
+          { id: historyEntryId, url, title: t.title, at: Date.now() },
+          ...(owner.history || []),
+        ].slice(0, 1000);
+      }
+      publish();
+    }
+  };
+  wc.on("did-navigate", (_, url) => update(url));
+  wc.on("did-navigate-in-page", (_, url, isMainFrame) => {
+    if (isMainFrame) update(url);
+  });
+  wc.on("page-title-updated", (_, title) => {
+    t.title = title;
+    const entry =
+      !t.private &&
+      owner.history?.find((x) => x.id === historyEntryId && x.url === t.url);
+    if (entry && title) entry.title = title;
+    publish();
+  });
+  wc.on("did-start-loading", () => {
+    t.loading = true;
+    if (active()?.id === t.id) publish();
+  });
+  wc.on("did-stop-loading", () => {
+    t.loading = false;
+    if (active()?.id === t.id) publish();
+  });
+  wc.on("did-fail-load", (_, code, desc, url, main) => {
+    if (main && code !== -3) {
+      t.error = desc;
+      logs.push({ level: "error", message: desc + " " + url });
+      publish();
+    }
+  });
+  wc.on("console-message", (event) => {
+    const message = String(event.message ?? ""),
+      level = event.level;
+    logs.push({
+      level:
+        ["warning", "error"].includes(level) || level >= 2 ? "warning" : "info",
+      message,
+    });
+    logs = logs.slice(-100);
+    if (visible && active()?.id === t.id)
+      win.webContents.send("atom:state", snapshot());
+  });
+  wc.loadURL(t.url).catch(() => {});
+  return v;
+}
+function select(id) {
+  if (ws().tabs.some((t) => t.id === id)) {
+    if (active()?.id !== id)
+      views.get(active()?.id)?.webContents.stopFindInPage("clearSelection");
+    if (active()?.id !== id)
+      views.get(active()?.id)?.webContents.stopFindInPage("clearSelection");
+    ws().active = id;
+    logs = [];
+    ensure(active());
+    publish();
+  }
+}
+function setZoom(value) {
+  const t = active();
+  if (!t || !Number.isFinite(value)) return;
+  t.zoom = Math.round(Math.max(0.5, Math.min(2, value)) * 10) / 10;
+  views.get(t.id)?.webContents.setZoomFactor(t.zoom);
+  publish();
+}
+function cycleTab(delta) {
+  const w = ws(),
+    index = w.tabs.findIndex((t) => t.id === w.active);
+  select(w.tabs[(index + delta + w.tabs.length) % w.tabs.length].id);
+}
+function toggleBookmark() {
+  const t = active(),
+    w = ws();
+  if (!t || t.private || t.url === home) return;
+  w.bookmarks ??= [];
+  const i = w.bookmarks.findIndex((b) => b.url === t.url);
+  if (i >= 0) w.bookmarks.splice(i, 1);
+  else w.bookmarks.push({ url: t.url, title: t.title, icon: t.icon || "" });
+  publish();
+}
+function add(url = "atom://new", privateTab = false) {
+  const t = tab(url);
+  if (privateTab) t.private = true;
+  ws().tabs.push(t);
+  ws().active = t.id;
+  logs = [];
+  ensure(t);
+  publish();
+  return t;
+}
+function loadTab(t, url) {
+  delete t.error;
+  if (originOf(t.url) !== originOf(url)) {
+    delete t.icon;
+    if (!t.private && ws().siteIcons?.[originOf(url)])
+      t.icon = ws().siteIcons[originOf(url)];
+  }
+  const old = views.get(t.id);
+  if (url.startsWith("atom://")) {
+    removeView(t.id);
+    t.url = url;
+    t.title = tab(url).title;
+  } else {
+    t.url = url;
+    t.title = url;
+    if (old) old.webContents.loadURL(url).catch(() => {});
+    else ensure(t);
+  }
+  publish();
+}
+function navigate(input) {
+  const url = normalize(input, state.settings.searchEngine),
+    t = active();
+  if (!t) return add(url);
+  pushTrail(t, url);
+  loadTab(t, url);
+}
+function traverse(delta) {
+  const t = active();
+  if (!t?.trail) return;
+  const next = t.cursor + delta;
+  if (next < 0 || next >= t.trail.length) return;
+  t.cursor = next;
+  loadTab(t, t.trail[next]);
+}
+function close(id) {
+  const w = ws(),
+    i = w.tabs.findIndex((t) => t.id === id);
+  if (i < 0) return;
+  const t = w.tabs[i];
+  if (t.pinned) return;
+  w.tabs.splice(i, 1);
+  if (!t.private) {
+    w.closed = [...(w.closed || []), t].slice(-30);
+  }
+  removeView(id);
+  if (t.private)
+    session
+      .fromPartition("atom-private-" + id)
+      .clearStorageData()
+      .catch(() => {});
+  if (!w.tabs.length) {
+    const n = tab("atom://new");
+    w.tabs.push(n);
+  }
+  if (w.active === id) w.active = w.tabs[Math.min(i, w.tabs.length - 1)].id;
+  ensure(active());
+  publish();
+}
+function init() {
+  filename = path.join(app.getPath("userData"), "atom-state.json");
+  if (process.env.ATOM_SMOKE) state = initial();
+  else {
+    try {
+      state = JSON.parse(fs.readFileSync(filename, "utf8"));
+      if (state.version !== 1 || !state.workspaces?.length) throw Error();
+    } catch {
+      state = initial();
+    }
+  }
+  state.current = ws().id;
+  for (const key of [
+    "conversations",
+    "notes",
+    "bookmarks",
+    "history",
+    "closed",
+  ])
+    if (state[key]) {
+      state.workspaces[0][key] ??= state[key];
+      delete state[key];
+    }
+  for (const workspace of state.workspaces) {
+    chat.ensureThreads(workspace);
+    seedShortcuts(workspace);
+    if (Array.isArray(workspace.history)) {
+      workspace.history = workspace.history
+        .filter((x) => x && typeof x.url === "string" && Number.isFinite(x.at))
+        .map((x) => ({ ...x, id: x.id || randomUUID() }));
+    }
+    for (const t of workspace.tabs) {
+      delete t.loading;
+      if (t.url === "atom://react") {
+        t.url = home;
+        t.title = "Новая вкладка";
+        delete t.icon;
+      }
+      if (t.trail)
+        t.trail = t.trail.map((url) => (url === "atom://react" ? home : url));
+    }
+  }
+  if (!engines[state.settings.searchEngine])
+    state.settings.searchEngine = "google";
+  state.settings = { ...browserDefaults, ...state.settings };
+  nativeTheme.themeSource = ["dark", "light", "system"].includes(
+    state.settings.theme,
+  )
+    ? state.settings.theme
+    : "system";
+  nativeTheme.on("updated", () => {
+    if (state.settings.theme === "system") {
+      refreshWebScrollbars();
+      publish();
+    }
+  });
+  if (!process.env.ATOM_SMOKE && state.settings.startup !== "restore") {
+    const w = ws(),
+      first = tab(
+        state.settings.startup === "home" ? state.settings.homeUrl : home,
+      );
+    w.closed = [
+      ...(w.closed || []),
+      ...w.tabs.filter((t) => !t.private && !t.pinned),
+    ].slice(-30);
+    w.tabs = [...w.tabs.filter((t) => t.pinned && !t.private), first];
+    w.active = first.id;
+  }
+  win = new BrowserWindow({
+    show: !process.env.ATOM_SMOKE || !!process.env.ATOM_VISUAL_SMOKE,
+    frame: false,
+    width: 1500,
+    height: 950,
+    minWidth: 900,
+    minHeight: 600,
+    backgroundColor: "#101720",
+    title: "Atom Browser",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  if (process.env.ATOM_SMOKE)
+    win.webContents.on("did-finish-load", () => {
+      setTimeout(async () => {
+        try {
+          const ok = await win.webContents.executeJavaScript(
+            "!!document.querySelector('.startSearch input') && !!document.querySelector('.aititle')",
+          );
+          const capture = await win.webContents.capturePage();
+          fs.writeFileSync(
+            path.join(process.cwd(), ".smoke-data", "ui.png"),
+            capture.toPNG(),
+          );
+          if (!ok) throw Error("Shell did not render");
+          const settingsUi = await win.webContents
+            .executeJavaScript(`(async()=>{
+            const wait=()=>new Promise(r=>setTimeout(r,200));
+            document.querySelector('button[title^="Показать или скрыть левую панель"]').click(); await wait();
+            const hidden=!document.querySelector('.left');
+            document.querySelector('button[title^="Показать или скрыть левую панель"]').click(); await wait();
+            [...document.querySelectorAll('.left nav button')].find(x=>x.textContent.includes('Настройки')).click(); await wait();
+            const settings=!!document.querySelector('.browserSettings') && !!document.querySelector('.appearanceDesigner input[type=color]');
+            document.querySelector('.dialoghead button').click(); await wait();
+            document.querySelector('button[title="Расширения"]').click(); await wait();
+            const extensions=!!document.querySelector('.extensionManager form');
+            document.querySelector('.dialoghead button').click(); await wait();
+            const chat=!!document.querySelector('.chatControls');
+            [...document.querySelectorAll('.left nav button')].find(x=>x.textContent.includes('Настройки')).click(); await wait();
+            return hidden && settings && extensions && chat;
+          })()`);
+          if (!settingsUi) throw Error("Sidebar or settings UI failed");
+          const marketUi = await win.webContents.executeJavaScript(`(async()=>{
+            const wait=()=>new Promise(r=>setTimeout(r,200));
+            document.querySelector('.dialoghead button').click(); await wait();
+            document.querySelector('.sidebarCompactButton').click(); await wait();
+            const compact=!!document.querySelector('.sidebar-compact .sidebarCompactButton');
+            document.querySelector('.sidebarCompactButton').click(); await wait();
+            [...document.querySelectorAll('.left nav button')].find(x=>x.textContent.includes('Магазин расширений')).click(); await wait();
+            const cards=document.querySelectorAll('.marketCard').length;
+            const input=document.querySelector('.marketSearch input');
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'React');
+            input.dispatchEvent(new Event('input',{bubbles:true})); await wait();
+            const filtered=document.querySelectorAll('.marketCard').length;
+            return {compact,cards,filtered};
+          })()`);
+          if (
+            !marketUi.compact ||
+            marketUi.cards < 5 ||
+            marketUi.filtered !== 1
+          )
+            throw Error("Marketplace or compact sidebar failed");
+          const marketTab = active().id;
+          await win.webContents.executeJavaScript(
+            `(async()=>{await window.atom.send('close',{id:${JSON.stringify(marketTab)}});await new Promise(r=>setTimeout(r,200));[...document.querySelectorAll('.left nav button')].find(x=>x.textContent.includes('Настройки')).click();await new Promise(r=>setTimeout(r,200));})()`,
+          );
+          fs.writeFileSync(
+            path.join(process.cwd(), ".smoke-data", "settings.png"),
+            (await win.webContents.capturePage()).toPNG(),
+          );
+          await win.webContents.executeJavaScript(
+            "document.querySelector('.dialoghead button').click()",
+          );
+          const addressUi = await win.webContents.executeJavaScript(`(async()=>{
+            const wait=()=>new Promise(r=>setTimeout(r,150)); await wait();
+            const field=document.querySelector('.address input'); field.focus();
+            field.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'test search');
+            field.dispatchEvent(new Event('input',{bubbles:true})); await wait();
+            const visible=!!document.querySelector('.addressSuggestions [role=option]');
+            field.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+            return visible;
+          })()`);
+          if (!addressUi) throw Error("Address suggestions failed");
+          let received;
+          const server = require("node:http").createServer((req, res) => {
+            if (req.url === "/v1/embeddings") {
+              let body = "";
+              req.on("data", (chunk) => (body += chunk));
+              req.on("end", () => {
+                const input = JSON.parse(body).input;
+                res.writeHead(200, { "Content-Type": "application/json" });
+                res.end(
+                  JSON.stringify({
+                    data: input.map((_, index) => ({
+                      index,
+                      embedding: [1, 0],
+                    })),
+                  }),
+                );
+              });
+              return;
+            }
+            if (req.url === "/favicon.svg") {
+              res.writeHead(200, { "Content-Type": "image/svg+xml" });
+              res.end(
+                '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="14" fill="cyan"/></svg>',
+              );
+              return;
+            }
+            if (req.url === "/v1/chat/completions") {
+              let body = "";
+              req.on("data", (chunk) => (body += chunk));
+              req.on("end", () => {
+                received = JSON.parse(body);
+                if (!received.stream) {
+                  res.writeHead(200, { "Content-Type": "application/json" });
+                  res.end(
+                    JSON.stringify({
+                      choices: [
+                        {
+                          message: {
+                            content:
+                              '{"steps":[{"tool":"list_tabs","args":{}},{"tool":"create_note","args":{"text":"Smoke note"}}]}',
+                          },
+                        },
+                      ],
+                    }),
+                  );
+                  return;
+                }
+                res.writeHead(200, { "Content-Type": "text/event-stream" });
+                res.end(
+                  'data: {"choices":[{"delta":{"content":"Atom response"}}]}\n\ndata: [DONE]\n\n',
+                );
+              });
+              return;
+            }
+            res.writeHead(200, { "Content-Type": "text/html" });
+            res.end(
+              "<title>Atom smoke</title><link rel='icon' href='/favicon.svg'><p>Navigation test</p><a href='/next'>Next</a>",
+            );
+          });
+          await new Promise((r) => server.listen(0, "127.0.0.1", r));
+          const smokeExtension = {
+            path: path.join(process.cwd(), "tests", "fixtures", "extension"),
+          };
+          await loadExtensionFor(ws(), smokeExtension);
+          const testTab = add(
+            "http://127.0.0.1:" + server.address().port + "/",
+          );
+          const wc = views.get(testTab.id).webContents;
+          await new Promise((resolve, reject) => {
+            const timer = setTimeout(
+              () => reject(Error("Navigation timeout")),
+              10000,
+            );
+            wc.once("did-finish-load", () => {
+              clearTimeout(timer);
+              resolve();
+            });
+            wc.once("did-fail-load", (_, code) => {
+              clearTimeout(timer);
+              reject(Error("Navigation failed " + code));
+            });
+          });
+          if (wc.getTitle() !== "Atom smoke")
+            throw Error("Unexpected page title");
+          for (
+            let i = 0;
+            i < 30 &&
+            !(await wc.executeJavaScript(
+              "getComputedStyle(document.documentElement, '::-webkit-scrollbar-thumb').backgroundColor !== 'rgba(0, 0, 0, 0)'",
+            ));
+            i++
+          )
+            await new Promise((r) => setTimeout(r, 100));
+          const scrollbarStyled = await wc.executeJavaScript(
+            "getComputedStyle(document.documentElement, '::-webkit-scrollbar-thumb').backgroundColor",
+          );
+          if (!scrollbarStyled || scrollbarStyled === "rgba(0, 0, 0, 0)")
+            throw Error("Page scrollbar styling failed");
+          const originalAccent = state.settings.accentColor;
+          await win.webContents.executeJavaScript(
+            "window.atom.send('settings',{accentColor:'#ff6600'})",
+          );
+          let updatedScrollbar = scrollbarStyled;
+          for (let i = 0; i < 30 && updatedScrollbar === scrollbarStyled; i++) {
+            await new Promise((r) => setTimeout(r, 100));
+            updatedScrollbar = await wc.executeJavaScript(
+              "getComputedStyle(document.documentElement, '::-webkit-scrollbar-thumb').backgroundColor",
+            );
+          }
+          await win.webContents.executeJavaScript(
+            "window.atom.send('settings',{accentColor:" +
+              JSON.stringify(originalAccent) +
+              "})",
+          );
+          if (updatedScrollbar === scrollbarStyled)
+            throw Error("Scrollbar theme update failed");
+          for (
+            let i = 0;
+            i < 50 &&
+            !(await wc.executeJavaScript(
+              "document.documentElement.dataset.atomExtension === 'ready'",
+            ));
+            i++
+          )
+            await new Promise((r) => setTimeout(r, 100));
+          if (
+            !(await wc.executeJavaScript(
+              "document.documentElement.dataset.atomExtension === 'ready'",
+            ))
+          )
+            throw Error("Extension content script failed");
+          const smokeId = randomUUID();
+          ws().extensions = [
+            ...(ws().extensions || []),
+            { ...smokeExtension, id: smokeId, name: "Smoke" },
+          ];
+          const popup = await openExtensionPopup(smokeId);
+          if (popup.webContents.getTitle() !== "Atom Extension Popup")
+            throw Error("Extension popup failed");
+          popup.close();
+          session
+            .fromPartition("persist:atom-" + ws().id)
+            .extensions.removeExtension(smokeExtension.runtimeId);
+          ws().extensions = ws().extensions.filter((x) => x.id !== smokeId);
+          for (
+            let i = 0;
+            i < 30 &&
+            !ws().history?.some(
+              (x) => x.url === testTab.url && x.title === "Atom smoke",
+            );
+            i++
+          )
+            await new Promise((r) => setTimeout(r, 100));
+          if (
+            !ws().history?.some(
+              (x) => x.url === testTab.url && x.title === "Atom smoke",
+            )
+          )
+            throw Error("History title was not updated");
+          const historyUi = await win.webContents.executeJavaScript(`(async()=>{
+            [...document.querySelectorAll('.left nav button')].find(x=>x.textContent.includes('История')).click();
+            await new Promise(r=>setTimeout(r,300));
+            return !!document.querySelector('.historySearch input') && !!document.querySelector('.historyRow .historyText');
+          })()`);
+          if (!historyUi) throw Error("History page failed");
+          fs.writeFileSync(
+            path.join(process.cwd(), ".smoke-data", "history.png"),
+            (await win.webContents.capturePage()).toPNG(),
+          );
+          close(active().id);
+          if (active().id !== testTab.id)
+            throw Error("History tab close failed");
+          for (let i = 0; i < 50 && !testTab.icon; i++)
+            await new Promise((r) => setTimeout(r, 100));
+          if (!testTab.icon?.startsWith("data:image/"))
+            throw Error("Site favicon not loaded");
+          const nextPage = new Promise((resolve, reject) => {
+            const timer = setTimeout(
+              () => reject(Error("Link navigation timeout")),
+              10000,
+            );
+            wc.once("did-finish-load", () => {
+              clearTimeout(timer);
+              resolve();
+            });
+          });
+          await wc.executeJavaScript(
+            "setTimeout(() => document.querySelector('a').click(), 0)",
+          );
+          await nextPage;
+          if (!wc.getURL().endsWith("/next"))
+            throw Error("Link navigation failed");
+          const nextUrl = wc.getURL();
+          await win.webContents.executeJavaScript(
+            "window.atom.send('knowledgePage')",
+          );
+          const knowledgeResults = await win.webContents.executeJavaScript(
+            "window.atom.send('knowledgeSearch',{query:'Navigation test'})",
+          );
+          if (!knowledgeResults.length)
+            throw Error("Knowledge retrieval failed");
+          const knowledgeStore = knowledgeFor(),
+            indexed = knowledgeStore.read();
+          indexed[0].indexKey =
+            "http://127.0.0.1:" + server.address().port + "/v1|smoke";
+          indexed[0].vectors = indexed[0].parts.map(() => [1, 0]);
+          knowledgeStore.write(indexed);
+          const oldEndpoint = state.settings.endpoint;
+          state.settings.endpoint =
+            "http://127.0.0.1:" + server.address().port + "/v1";
+          const semanticResults = await win.webContents.executeJavaScript(
+            "window.atom.send('knowledgeSearch',{query:'semantic query',semantic:true,model:'smoke'})",
+          );
+          state.settings.endpoint = oldEndpoint;
+          knowledgeStore.remove();
+          if (!semanticResults.length) throw Error("Semantic retrieval failed");
+          navigate(home);
+          traverse(-1);
+          if (active().url !== nextUrl) throw Error("Back navigation failed");
+          close(testTab.id);
+          const privateTab = add("atom://new", true);
+          navigate("http://127.0.0.1:" + server.address().port + "/?private=1");
+          if (fs.readFileSync(filename, "utf8").includes("private=1"))
+            throw Error("Private tab persisted");
+          close(privateTab.id);
+          select(ws().tabs.find((tab) => tab.url === home).id);
+          const oldSettings = { ...state.settings };
+          const oldChat = ws().conversations;
+          state.settings = {
+            ...state.settings,
+            endpoint: "http://127.0.0.1:" + server.address().port + "/v1",
+            model: "smoke",
+            context: true,
+          };
+          await win.webContents.executeJavaScript(
+            "(async()=>{const p=await window.atom.send('contextPreview');return window.atom.send('ai',{prompt:'Smoke test',context:p.text})})()",
+          );
+          if (
+            received?.model !== "smoke" ||
+            !received.messages.some((message) =>
+              message.content.includes(home),
+            ) ||
+            ws().conversations?.at(-1)?.content !== "Atom response"
+          )
+            throw Error("AI streaming failed");
+          await win.webContents.executeJavaScript(
+            "(async()=>{await window.atom.send('chatNew');await window.atom.send('settings',{aiModeModels:{code:'smoke-code'},aiTemperature:0.4});await window.atom.send('ai',{prompt:'Review',mode:'code',attachments:[{name:'example.js',text:'const x = 1;'}]})})()",
+          );
+          if (
+            received?.model !== "smoke-code" ||
+            received.temperature !== 0.4 ||
+            !received.messages.some((m) => m.content.includes("example.js")) ||
+            !received.messages[0].content.includes("разработкой")
+          )
+            throw Error("AI modes or attachments failed");
+          state.settings = oldSettings;
+          ws().conversations = oldChat || [];
+          const oldAgent = ws().agent,
+            oldNotes = ws().notes;
+          state.settings = {
+            ...state.settings,
+            endpoint: "http://127.0.0.1:" + server.address().port + "/v1",
+            model: "smoke",
+          };
+          await win.webContents.executeJavaScript(
+            "(async()=>{await window.atom.send('agentPlanAI',{goal:'List tabs and save a note'});await window.atom.send('agentStep');await window.atom.send('agentStep')})()",
+          );
+          if (
+            ws().agent?.status !== "completed" ||
+            !ws().notes?.includes("Smoke note")
+          )
+            throw Error("Agent execution failed");
+          const response = await win.webContents.executeJavaScript(
+            "window.atom.send('httpRequest',{method:'GET',url:'http://127.0.0.1:" +
+              server.address().port +
+              "/next',headers:'{}'})",
+          );
+          if (
+            response.status !== 200 ||
+            !response.body.includes("Navigation test")
+          )
+            throw Error("HTTP tester failed");
+          state.settings = oldSettings;
+          ws().agent = oldAgent;
+          ws().notes = oldNotes;
+          publish();
+          server.close();
+          console.log("ATOM_SMOKE_UI_NAVIGATION_PRIVACY_AI", ok);
+          smokeResult({ status: "passed" });
+          app.exit(0);
+        } catch (e) {
+          console.error(e);
+          smokeResult({ status: "failed", error: String(e.stack || e) });
+          app.exit(1);
+        }
+      }, 1200);
+    });
+  Menu.setApplicationMenu(null);
+  win.webContents.on("did-finish-load", () => {
+    ensure(active());
+    publish();
+  });
+  win.loadFile(path.join(__dirname, "../dist/index.html"));
+  win.on("closed", () => {
+    win = null;
+    views.clear();
+  });
+}
+if (hasInstanceLock) app.whenReady().then(async () => {
+  if (!process.env.ATOM_SMOKE) {
+    try {
+      const installDir = path.dirname(process.execPath);
+      const helperSource = path.join(__dirname, "update-helper.ps1");
+      const canInstall = process.platform === "win32" && process.arch === "x64" && app.isPackaged &&
+        path.basename(process.execPath).toLowerCase() === "atom browser.exe" && fs.existsSync(helperSource);
+      updater = new GitHubUpdater({
+        repo: updateConfig.repository, current: app.getVersion(),
+        dir: path.join(app.getPath("userData"), "updates"), canInstall, installDir, helperSource,
+        onChange: (status) => { if (win && !win.isDestroyed()) win.webContents.send("atom:update", status); },
+      });
+      if (await updater.applyOnStartup()) { app.quit(); return; }
+    } catch (e) { console.error("Update initialization:", e); }
+  }
+  init();
+  updater?.start();
+});
+app.on("before-quit", () => { updater?.stop(); if (state) save(); });
+app.on("window-all-closed", () => app.quit());
+ipcMain.handle("atom:action", async (e, type, d = {}) => {
+  if (!win || win.isDestroyed()) return;
+  if (e.sender !== win.webContents) throw Error("Forbidden");
+  switch (type) {
+    case "get":
+      return snapshot();
+    case "updateCheck":
+      if (!updater) throw Error("Обновления недоступны");
+      await updater.check({ manual: true });
+      break;
+    case "updateAuto":
+      if (!updater || typeof d.enabled !== "boolean") throw Error("Некорректная настройка");
+      updater.setAuto(d.enabled);
+      break;
+    case "updateInstall":
+      if (!updater) throw Error("Обновления недоступны");
+      await updater.applyPending();
+      save();
+      setTimeout(() => app.quit(), 150);
+      break;
+    case "knowledgeList":
+      return knowledgeFor()
+        .read()
+        .map((d) => ({
+          id: d.id,
+          name: d.name,
+          source: d.source,
+          parts: d.parts.length,
+          indexed: !!d.indexKey,
+        }));
+    case "knowledgeImport": {
+      const owner = ws().id;
+      const pick = await dialog.showOpenDialog(win, {
+        properties: ["openFile", "multiSelections"],
+        filters: [
+          {
+            name: "Текстовые документы",
+            extensions: ["txt", "md", "csv", "json"],
+          },
+        ],
+      });
+      if (pick.canceled) return false;
+      const store = knowledgeFor(owner),
+        docs = store.read();
+      for (const file of pick.filePaths.slice(0, 20)) {
+        if (
+          ![".txt", ".md", ".csv", ".json"].includes(
+            path.extname(file).toLowerCase(),
+          ) ||
+          fs.statSync(file).size > 1000000
+        )
+          throw Error("Неподдерживаемый или слишком большой файл");
+        knowledge.addDocument(
+          docs,
+          path.basename(file),
+          fs.readFileSync(file, "utf8"),
+        );
+      }
+      store.write(docs);
+      return true;
+    }
+    case "knowledgePage": {
+      const t = active(),
+        wc = views.get(t.id)?.webContents;
+      if (!wc || t.private || wc.isLoadingMainFrame())
+        throw Error("Нужна загруженная обычная веб-страница");
+      const store = knowledgeFor(),
+        docs = store.read(),
+        url = t.url,
+        title = t.title;
+      const text = await wc.executeJavaScript("document.body.innerText");
+      if (wc.isDestroyed() || wc.getURL() !== url)
+        throw Error("Страница изменилась");
+      knowledge.addDocument(docs, title, String(text).slice(0, 250000), url);
+      store.write(docs);
+      return true;
+    }
+    case "knowledgeDelete": {
+      const store = knowledgeFor(),
+        docs = store.read();
+      const doc = docs.find((x) => x.id === d.id);
+      if (!doc) return false;
+      const answer = await dialog.showMessageBox(win, {
+        type: "question",
+        buttons: ["Отмена", "Удалить"],
+        defaultId: 0,
+        cancelId: 0,
+        message: "Удалить документ?",
+        detail: doc.name,
+      });
+      if (answer.response !== 1) return false;
+      store.write(store.read().filter((x) => x.id !== d.id));
+      return true;
+    }
+    case "knowledgeSearch": {
+      const docs = knowledgeFor().read(),
+        query = String(d.query || "").slice(0, 2000);
+      if (!d.semantic) return knowledge.search(docs, query);
+      const model = String(d.model || "")
+        .trim()
+        .slice(0, 100);
+      if (!model || !query) throw Error("Укажите модель и запрос");
+      const settings = { ...state.settings },
+        key = apiKey;
+      const [vector] = await embedding(
+        [query],
+        model,
+        settings,
+        key,
+        AbortSignal.timeout(30000),
+      );
+      return knowledge.search(
+        docs.filter((x) => x.indexKey === settings.endpoint + "|" + model),
+        query,
+        vector,
+        settings.endpoint + "|" + model,
+      );
+    }
+    case "knowledgeIndex": {
+      const store = knowledgeFor(),
+        docs = store.read(),
+        doc = docs.find((x) => x.id === d.id);
+      const model = String(d.model || "")
+        .trim()
+        .slice(0, 100);
+      if (
+        !doc ||
+        !model ||
+        doc.parts.length > 80 ||
+        docs
+          .filter((x) => x.id !== doc.id && x.indexKey)
+          .reduce((n, x) => n + x.parts.length, 0) +
+          doc.parts.length >
+          256
+      )
+        throw Error(
+          "Нужна модель. Лимит индекса составляет 80 фрагментов на документ и 256 на пространство",
+        );
+      const settings = { ...state.settings },
+        key = apiKey,
+        vectors = [];
+      const answer = await dialog.showMessageBox(win, {
+        type: "question",
+        buttons: ["Отмена", "Отправить"],
+        defaultId: 0,
+        cancelId: 0,
+        message: "Отправить документ провайдеру embeddings?",
+        detail: `${doc.name}\n${settings.endpoint}\n${model}\nЗапрос может быть платным.`,
+      });
+      if (answer.response !== 1) return false;
+      const signal = AbortSignal.timeout(90000);
+      for (let i = 0; i < doc.parts.length; i += 16)
+        vectors.push(
+          ...(await embedding(
+            doc.parts.slice(i, i + 16),
+            model,
+            settings,
+            key,
+            signal,
+          )),
+        );
+      const latest = store.read(),
+        target = latest.find((x) => x.id === doc.id);
+      if (!target) throw Error("Документ удалён");
+      target.vectors = vectors;
+      target.indexKey = settings.endpoint + "|" + model;
+      store.write(latest);
+      return true;
+    }
+    case "windowMin":
+      win.minimize();
+      return;
+    case "windowMax":
+      if (win.isMaximized()) win.unmaximize();
+      else win.maximize();
+      return;
+    case "windowClose":
+      win.close();
+      return;
+    case "tabMenu":
+      showTabMenu(d.id);
+      return;
+    case "sitePermission": {
+      const t = active(),
+        origin = originOf(t?.url);
+      if (
+        !origin ||
+        t.private ||
+        ![
+          "media:audio",
+          "media:video",
+          "geolocation",
+          "notifications",
+          "clipboard-read",
+        ].includes(d.permission)
+      )
+        throw Error("Недоступное разрешение");
+      const owner = ws(),
+        key = origin + " | " + d.permission;
+      temporaryPermissions
+        .get(session.fromPartition("persist:atom-" + owner.id))
+        ?.delete(key);
+      owner.permissions ??= {};
+      if (d.value === "ask") delete owner.permissions[key];
+      else if (["allow", "block"].includes(d.value))
+        owner.permissions[key] = d.value === "allow";
+      publish();
+      break;
+    }
+    case "clearCurrentSite": {
+      const t = active(),
+        origin = originOf(t?.url),
+        owner = ws();
+      if (!origin || t.private) throw Error("Сайт недоступен");
+      const answer = await dialog.showMessageBox(win, {
+        type: "question",
+        buttons: ["Отмена", "Удалить"],
+        defaultId: 0,
+        cancelId: 0,
+        message: "Удалить данные сайта?",
+        detail: origin + "\nВход на сайте может завершиться.",
+      });
+      if (answer.response === 1) {
+        await session
+          .fromPartition("persist:atom-" + owner.id)
+          .clearStorageData({ origin });
+        if (owner.permissions)
+          for (const key of Object.keys(owner.permissions))
+            if (key.startsWith(origin + " | ")) delete owner.permissions[key];
+        publish();
+      }
+      break;
+    }
+    case "zoom":
+      setZoom(Number(d.value));
+      break;
+    case "find": {
+      const wc = views.get(active()?.id)?.webContents;
+      if (wc && typeof d.text === "string" && d.text) {
+        return wc.findInPage(d.text.slice(0, 1000), {
+          findNext: !!d.next,
+          forward: d.forward !== false,
+        });
+      }
+      wc?.stopFindInPage("clearSelection");
+      return;
+    }
+    case "findStop":
+      views.get(active()?.id)?.webContents.stopFindInPage("clearSelection");
+      return;
+    case "bounds":
+      bounds = {
+        x: Math.round(d.x),
+        y: Math.round(d.y),
+        width: Math.max(0, Math.round(d.width)),
+        height: Math.max(0, Math.round(d.height)),
+      };
+      visible = !!d.visible;
+      layout();
+      return;
+    case "new":
+      add(d.url ? normalize(d.url, state.settings.searchEngine) : home);
+      break;
+    case "marketplace": {
+      const existing = ws().tabs.find(
+        (t) => t.url === "atom://marketplace" && !t.private,
+      );
+      if (existing) select(existing.id);
+      else add("atom://marketplace");
+      break;
+    }
+    case "historyPage": {
+      const existing = ws().tabs.find(
+        (t) => t.url === "atom://history" && !t.private,
+      );
+      if (existing) select(existing.id);
+      else add("atom://history");
+      break;
+    }
+    case "openShortcut": {
+      const url = normalize(d.url, state.settings.searchEngine);
+      if (!originOf(url)) throw Error("Нужен адрес HTTP или HTTPS");
+      const existing = ws().tabs.find(
+        (t) => !t.private && originOf(t.url) === originOf(url),
+      );
+      if (existing) select(existing.id);
+      else add(url);
+      break;
+    }
+    case "shortcutAdd": {
+      const url = normalize(d.url);
+      if (!originOf(url)) throw Error("Нужен адрес HTTP или HTTPS");
+      const w = ws();
+      w.shortcuts ??= [];
+      if (w.shortcuts.some((x) => x.url === url))
+        throw Error("Ссылка уже добавлена");
+      if (w.shortcuts.length >= 40) throw Error("Можно добавить до 40 ссылок");
+      w.shortcuts.push({
+        url,
+        name: String(d.name || new URL(url).hostname)
+          .trim()
+          .slice(0, 40),
+      });
+      publish();
+      break;
+    }
+    case "shortcutRemove":
+      ws().shortcuts = (ws().shortcuts || []).filter((x) => x.url !== d.url);
+      publish();
+      break;
+    case "bookmarkRemove":
+      ws().bookmarks = (ws().bookmarks || []).filter((x) => x.url !== d.url);
+      publish();
+      break;
+    case "bookmarkImport": {
+      const owner = ws();
+      const pick = await dialog.showOpenDialog(win, {
+        properties: ["openFile"],
+        filters: [{ name: "HTML", extensions: ["html", "htm"] }],
+      });
+      if (pick.canceled) break;
+      const file = pick.filePaths[0];
+      if (fs.statSync(file).size > 5000000) throw Error("Файл слишком большой");
+      const incoming = importBookmarks(fs.readFileSync(file, "utf8"));
+      const existing = new Set((owner.bookmarks || []).map((x) => x.url));
+      owner.bookmarks = [
+        ...(owner.bookmarks || []),
+        ...incoming.filter((x) => !existing.has(x.url)),
+      ].slice(0, 5000);
+      publish();
+      break;
+    }
+    case "bookmarkExport": {
+      const owner = ws();
+      const pick = await dialog.showSaveDialog(win, {
+        defaultPath: "atom-bookmarks.html",
+        filters: [{ name: "HTML", extensions: ["html"] }],
+      });
+      if (!pick.canceled)
+        fs.writeFileSync(
+          pick.filePath,
+          exportBookmarks(owner.bookmarks || []),
+          "utf8",
+        );
+      break;
+    }
+    case "privateTab":
+      add("atom://new", true);
+      break;
+    case "revokePermission": {
+      if (ws().permissions) delete ws().permissions[d.key];
+      temporaryPermissions
+        .get(session.fromPartition("persist:atom-" + ws().id))
+        ?.delete(d.key);
+      publish();
+      break;
+    }
+    case "clearSiteData": {
+      const ses = session.fromPartition("persist:atom-" + ws().id);
+      await ses.clearStorageData();
+      await ses.clearCache();
+      publish();
+      break;
+    }
+    case "select":
+      select(d.id);
+      break;
+    case "close":
+      close(d.id);
+      break;
+    case "navigate":
+      navigate(d.url);
+      break;
+    case "pin": {
+      const t = ws().tabs.find((t) => t.id === d.id);
+      if (t) t.pinned = !t.pinned;
+      publish();
+      break;
+    }
+    case "group": {
+      const t = ws().tabs.find((t) => t.id === d.id);
+      if (t) t.group = String(d.name || "").slice(0, 40);
+      publish();
+      break;
+    }
+    case "moveTab": {
+      const list = ws().tabs,
+        from = list.findIndex((t) => t.id === d.id),
+        to = list.findIndex((t) => t.id === d.to);
+      if (from >= 0 && to >= 0 && from !== to) {
+        const [t] = list.splice(from, 1);
+        list.splice(to, 0, t);
+        publish();
+      }
+      break;
+    }
+    case "openDownload": {
+      const item = state.downloads?.find((x) => x.id === d.id);
+      if (item?.status === "completed" && item.path)
+        shell.showItemInFolder(item.path);
+      break;
+    }
+    case "addExtension":
+      await installExtension("folder");
+      break;
+    case "importExtension":
+      await installExtension("file");
+      break;
+    case "storeExtension":
+      await installExtension("store", d.value);
+      break;
+    case "extensionPopup":
+      await openExtensionPopup(d.id);
+      break;
+    case "extensionPin": {
+      const ext = ws().extensions?.find((x) => x.id === d.id);
+      if (ext) {
+        ext.pinned = !ext.pinned;
+        publish();
+      }
+      break;
+    }
+    case "extensionToggle": {
+      const owner = ws(),
+        ext = owner.extensions?.find((x) => x.id === d.id);
+      if (!ext) break;
+      const ses = session.fromPartition("persist:atom-" + owner.id);
+      if (ext.enabled === false) {
+        await loadExtensionFor(owner, ext);
+        ext.enabled = true;
+      } else {
+        if (ext.runtimeId && ses.extensions.getExtension(ext.runtimeId))
+          ses.extensions.removeExtension(ext.runtimeId);
+        ext.enabled = false;
+      }
+      const popup = extensionPopups.get(ext.id);
+      if (popup && !popup.isDestroyed()) popup.close();
+      publish();
+      break;
+    }
+    case "removeExtension": {
+      const w = ws(),
+        ext = w.extensions?.find((x) => x.id === d.id);
+      if (ext) {
+        const answer = await dialog.showMessageBox(win, {
+          type: "question",
+          buttons: ["Отмена", "Удалить"],
+          defaultId: 0,
+          cancelId: 0,
+          message: "Удалить расширение?",
+          detail: ext.name,
+        });
+        if (answer.response !== 1) break;
+        const ses = session.fromPartition("persist:atom-" + w.id);
+        if (ext.runtimeId && ses.extensions.getExtension(ext.runtimeId))
+          ses.extensions.removeExtension(ext.runtimeId);
+        const popup = extensionPopups.get(ext.id);
+        if (popup && !popup.isDestroyed()) popup.close();
+        if (ext.managed)
+          extensions.removeManaged(app.getPath("userData"), w.id, ext.path);
+        w.extensions = w.extensions.filter((x) => x.id !== d.id);
+        publish();
+      }
+      break;
+    }
+    case "duplicate": {
+      const t = ws().tabs.find((t) => t.id === d.id);
+      if (t) add(t.url, t.private);
+      break;
+    }
+    case "restore": {
+      const t = ws().closed?.pop();
+      if (t) add(t.url);
+      else publish();
+      break;
+    }
+    case "back":
+      traverse(-1);
+      break;
+    case "forward":
+      traverse(1);
+      break;
+    case "reloadHard":
+      views.get(active()?.id)?.webContents.reloadIgnoringCache();
+      break;
+    case "reload":
+    case "stop":
+    case "devtools": {
+      const t = active(),
+        wc = views.get(t?.id)?.webContents;
+      if (wc) {
+        if (type === "reload") {
+          if (t.error) {
+            delete t.error;
+            wc.loadURL(t.url).catch(() => {});
+            publish();
+          } else wc.reload();
+        }
+        if (type === "stop") wc.stop();
+        if (type === "devtools") wc.openDevTools({ mode: "detach" });
+      }
+      break;
+    }
+    case "bookmark": {
+      toggleBookmark();
+      break;
+    }
+    case "cycleTab":
+      cycleTab(d.backward ? -1 : 1);
+      break;
+    case "workspace": {
+      for (const id of [...views.keys()]) removeView(id);
+      let w = state.workspaces.find((w) => w.id === d.id);
+      if (!w && d.name) {
+        const t = tab("atom://new");
+        w = {
+          id: randomUUID(),
+          name: String(d.name).slice(0, 40),
+          color: "#27c9e8",
+          tabs: [t],
+          active: t.id,
+        };
+        state.workspaces.push(w);
+      }
+      if (w) {
+        if (w !== ws()) unloadWorkspaceExtensions(ws());
+        state.current = w.id;
+        logs = [];
+        ensure(active());
+        publish();
+      }
+      break;
+    }
+    case "editWorkspace": {
+      const w = ws();
+      if (d.name?.trim()) w.name = String(d.name).trim().slice(0, 40);
+      if (/^#[0-9a-f]{6}$/i.test(d.color || "")) w.color = d.color;
+      publish();
+      break;
+    }
+    case "exportWorkspace": {
+      const w = ws(),
+        pick = await dialog.showSaveDialog(win, {
+          defaultPath: w.name + ".atom.json",
+          filters: [{ name: "Atom workspace", extensions: ["json"] }],
+        });
+      if (pick.canceled) break;
+      const data = {
+        format: "atom-workspace-1",
+        name: w.name,
+        color: w.color,
+        tabs: w.tabs
+          .filter((t) => !t.private)
+          .map((t) => ({
+            url: t.url,
+            title: t.title,
+            group: t.group,
+            pinned: t.pinned,
+          })),
+        bookmarks: w.bookmarks || [],
+        shortcuts: sanitizeShortcuts(w.shortcuts),
+        notes: w.notes || "",
+        tasks: w.tasks || [],
+        knowledge: knowledgeFor(w.id)
+          .read()
+          .map((d) => ({
+            name: d.name,
+            source: d.source,
+            text: d.parts.join("\n"),
+          })),
+      };
+      fs.writeFileSync(pick.filePath, JSON.stringify(data, null, 2));
+      break;
+    }
+    case "importWorkspace": {
+      const pick = await dialog.showOpenDialog(win, {
+        properties: ["openFile"],
+        filters: [{ name: "Atom workspace", extensions: ["json"] }],
+      });
+      if (pick.canceled) break;
+      const file = pick.filePaths[0];
+      if (fs.statSync(file).size > 10000000)
+        throw Error("Файл слишком большой");
+      const data = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (data.format !== "atom-workspace-1" || !Array.isArray(data.tabs))
+        throw Error("Неверный формат пространства");
+      const tabs = data.tabs.slice(0, 100).map((x) => {
+        const t = tab(normalize(x.url));
+        t.title = String(x.title || t.title).slice(0, 200);
+        t.group = String(x.group || "").slice(0, 40);
+        t.pinned = !!x.pinned;
+        return t;
+      });
+      if (!tabs.length) tabs.push(tab("atom://new"));
+      const bookmarks = [];
+      for (const b of (Array.isArray(data.bookmarks)
+        ? data.bookmarks
+        : []
+      ).slice(0, 1000)) {
+        try {
+          bookmarks.push({
+            url: normalize(b.url),
+            title: String(b.title || b.url).slice(0, 200),
+          });
+        } catch {}
+      }
+      const w = {
+        id: randomUUID(),
+        name: String(data.name || "Импорт").slice(0, 40),
+        color: /^#[0-9a-f]{6}$/i.test(data.color) ? data.color : "#27c9e8",
+        tabs,
+        active: tabs[0].id,
+        bookmarks,
+        ...(Array.isArray(data.shortcuts)
+          ? {
+              shortcuts: sanitizeShortcuts(data.shortcuts),
+              shortcutsSeedVersion: 1,
+            }
+          : {}),
+        notes: String(data.notes || "").slice(0, 200000),
+        tasks: (Array.isArray(data.tasks) ? data.tasks : [])
+          .slice(0, 100)
+          .map((t) => ({
+            id: randomUUID(),
+            text: String(t.text || "").slice(0, 300),
+            done: !!t.done,
+          })),
+      };
+      const documents = [];
+      for (const doc of (Array.isArray(data.knowledge)
+        ? data.knowledge
+        : []
+      ).slice(0, 100)) {
+        let source = "";
+        if (/^https?:\/\//i.test(String(doc.source || ""))) {
+          try {
+            source = normalize(doc.source);
+          } catch {}
+        }
+        knowledge.addDocument(documents, doc.name, doc.text || "", source);
+      }
+      if (documents.length) knowledgeFor(w.id).write(documents);
+      state.workspaces.push(w);
+      publish();
+      break;
+    }
+    case "deleteWorkspace": {
+      if (state.workspaces.length < 2) break;
+      const id = d.id;
+      const owner = state.workspaces.find((w) => w.id === id);
+      if (!owner) break;
+      unloadWorkspaceExtensions(owner);
+      for (const ext of owner.extensions || []) {
+        if (ext.managed)
+          extensions.removeManaged(app.getPath("userData"), owner.id, ext.path);
+      }
+      knowledgeFor(id).remove();
+      if (id === ws().id) {
+        for (const k of [...views.keys()]) removeView(k);
+        state.current = state.workspaces.find((w) => w.id !== id).id;
+      }
+      state.workspaces = state.workspaces.filter((w) => w.id !== id);
+      ensure(active());
+      publish();
+      break;
+    }
+    case "settings": {
+      if (d.searchEngine && !Object.hasOwn(engines, d.searchEngine))
+        throw Error("Неизвестный поисковик");
+      const patch = browserPatch(d);
+      if (d.endpoint) {
+        const u = new URL(d.endpoint);
+        if (
+          u.username ||
+          u.password ||
+          u.search ||
+          u.hash ||
+          (u.protocol !== "https:" &&
+            !(
+              u.protocol === "http:" &&
+              ["localhost", "127.0.0.1"].includes(u.hostname)
+            ))
+        )
+          throw Error(
+            "Нужен HTTPS или локальный HTTP без учётных данных и параметров",
+          );
+        const endpoint = u.href.replace(/\/$/, "");
+        if (endpoint !== state.settings.endpoint && typeof d.key !== "string")
+          apiKey = "";
+        state.settings.endpoint = endpoint;
+      }
+      if (["dark", "light", "system"].includes(d.theme)) {
+        state.settings.theme = d.theme;
+        nativeTheme.themeSource = d.theme;
+      }
+      if (patch.sidebarMode && patch.sidebarMode !== "hidden")
+        state.settings.sidebarLastMode = patch.sidebarMode;
+      Object.assign(state.settings, patch);
+      if (patch.accentColor || d.theme) refreshWebScrollbars();
+      if (patch.defaultZoom) {
+        for (const w of state.workspaces)
+          for (const t of w.tabs)
+            if (!t.zoom)
+              views.get(t.id)?.webContents.setZoomFactor(patch.defaultZoom);
+      }
+      if (d.searchEngine) state.settings.searchEngine = d.searchEngine;
+      if (typeof d.context === "boolean") state.settings.context = d.context;
+      if (d.model) state.settings.model = String(d.model).slice(0, 100);
+      if (typeof d.key === "string") apiKey = d.key;
+      publish();
+      break;
+    }
+    case "themeExport": {
+      const pick = await dialog.showSaveDialog(win, {
+        defaultPath: "Atom-theme.json",
+        filters: [{ name: "Тема Atom", extensions: ["json"] }],
+      });
+      if (!pick.canceled)
+        fs.writeFileSync(
+          pick.filePath,
+          JSON.stringify(exportTheme(state.settings), null, 2),
+        );
+      break;
+    }
+    case "themeImport": {
+      const pick = await dialog.showOpenDialog(win, {
+        properties: ["openFile"],
+        filters: [{ name: "Тема Atom", extensions: ["json"] }],
+      });
+      if (pick.canceled) break;
+      const file = pick.filePaths[0];
+      if (fs.statSync(file).size > 16384)
+        throw Error("Файл темы слишком большой");
+      const patch = importTheme(JSON.parse(fs.readFileSync(file, "utf8")));
+      Object.assign(state.settings, patch);
+      if (patch.theme) nativeTheme.themeSource = patch.theme;
+      if (patch.accentColor || patch.theme) refreshWebScrollbars();
+      publish();
+      break;
+    }
+    case "downloadDirectory": {
+      const pick = await dialog.showOpenDialog(win, {
+        properties: ["openDirectory", "createDirectory"],
+        title: "Папка загрузок",
+      });
+      if (!pick.canceled) {
+        state.settings.downloadDir = pick.filePaths[0];
+        publish();
+      }
+      break;
+    }
+    case "downloadDirectoryReset":
+      state.settings.downloadDir = "";
+      publish();
+      break;
+    case "downloadControl": {
+      const item = downloadItems.get(d.id);
+      if (!item) break;
+      if (d.action === "cancel") {
+        item.cancel();
+        break;
+      }
+      if (d.action === "pause" && item.canResume()) item.pause();
+      if (d.action === "resume" && item.canResume()) item.resume();
+      const entry = state.downloads?.find((x) => x.id === d.id);
+      if (entry) entry.status = item.isPaused() ? "paused" : "progress";
+      publish();
+      break;
+    }
+    case "downloadsClear":
+      state.downloads = (state.downloads || []).filter((x) =>
+        downloadItems.has(x.id),
+      );
+      publish();
+      break;
+    case "print":
+      printPage();
+      break;
+    case "savePdf": {
+      const t = active(),
+        wc = views.get(t?.id)?.webContents;
+      if (!wc) throw Error("Сохранение PDF доступно для веб-страниц");
+      const pick = await dialog.showSaveDialog(win, {
+        defaultPath:
+          (t.title || "Page").replace(/[<>:"/\\|?*]/g, "_").slice(0, 100) +
+          ".pdf",
+        filters: [{ name: "PDF", extensions: ["pdf"] }],
+      });
+      if (!pick.canceled)
+        fs.writeFileSync(pick.filePath, await wc.printToPDF({}));
+      break;
+    }
+    case "muteTab": {
+      const t = ws().tabs.find((x) => x.id === d.id);
+      if (t) {
+        t.muted = !t.muted;
+        views.get(t.id)?.webContents.setAudioMuted(t.muted);
+        publish();
+      }
+      break;
+    }
+    case "discardOthers": {
+      const owner = ws(),
+        candidates = owner.tabs.filter(
+          (t) => t.id !== owner.active && !t.private && views.has(t.id),
+        );
+      if (!candidates.length) break;
+      const answer = await dialog.showMessageBox(win, {
+        type: "question",
+        buttons: ["Отмена", "Выгрузить"],
+        defaultId: 0,
+        cancelId: 0,
+        message: "Выгрузить фоновые вкладки?",
+        detail:
+          "Страницы будут загружены заново при открытии. Несохранённые изменения могут быть потеряны.",
+      });
+      if (answer.response === 1 && ws() === owner) {
+        for (const t of candidates)
+          if (t.id !== owner.active && views.has(t.id)) {
+            removeView(t.id);
+            t.discarded = true;
+          }
+        publish();
+      }
+      break;
+    }
+    case "clearBrowsing": {
+      const owner = ws(),
+        ses = session.fromPartition("persist:atom-" + owner.id);
+      const since =
+        d.range === "hour"
+          ? Date.now() - 3600000
+          : d.range === "day"
+            ? Date.now() - 86400000
+            : d.range === "week"
+              ? Date.now() - 604800000
+              : 0;
+      if (d.history)
+        owner.history = (owner.history || []).filter(
+          (x) => since && x.at < since,
+        );
+      if (d.cookies)
+        await ses.clearStorageData({
+          storages: [
+            "cookies",
+            "localstorage",
+            "indexdb",
+            "serviceworkers",
+            "cachestorage",
+          ],
+        });
+      if (d.cache) await ses.clearCache();
+      publish();
+      break;
+    }
+    case "historyRemove":
+      ws().history = (ws().history || []).filter((x) => x.id !== d.id);
+      publish();
+      break;
+    case "historyClear": {
+      const owner = ws(),
+        cutoff = historyCutoff(d.range || "all");
+      const answer = await dialog.showMessageBox(win, {
+        type: "question",
+        buttons: ["Отмена", "Очистить"],
+        defaultId: 0,
+        cancelId: 0,
+        message: "Очистить историю посещений?",
+        detail:
+          "Записи выбранного периода будут удалены из текущего пространства.",
+      });
+      if (answer.response === 1 && state.workspaces.includes(owner)) {
+        owner.history = (owner.history || []).filter((x) => x.at < cutoff);
+        publish();
+      }
+      break;
+    }
+    case "note":
+      ws().notes = String(d.text).slice(0, 200000);
+      publish();
+      break;
+    case "tasks": {
+      if (!Array.isArray(d.tasks)) break;
+      ws().tasks = d.tasks.slice(0, 100).map((t) => ({
+        id: String(t.id).slice(0, 80),
+        text: String(t.text).slice(0, 300),
+        done: !!t.done,
+      }));
+      publish();
+      break;
+    }
+    case "chatNew":
+      if (controller) throw Error("Сначала остановите генерацию");
+      chat.newThread(ws());
+      publish();
+      break;
+    case "chatSelect":
+      if (controller) throw Error("Сначала остановите генерацию");
+      chat.selectThread(ws(), d.id);
+      publish();
+      break;
+    case "chatRename": {
+      const thread = ws().threads?.find((x) => x.id === d.id),
+        title = String(d.title || "")
+          .trim()
+          .slice(0, 80);
+      if (!thread || !title) throw Error("Укажите название");
+      thread.title = title;
+      publish();
+      break;
+    }
+    case "chatDelete": {
+      if (controller) throw Error("Сначала остановите генерацию");
+      const owner = ws(),
+        thread = owner.threads?.find((x) => x.id === d.id);
+      if (!thread) break;
+      const answer = await dialog.showMessageBox(win, {
+        type: "question",
+        buttons: ["Отмена", "Удалить"],
+        defaultId: 0,
+        cancelId: 0,
+        message: "Удалить диалог?",
+        detail: thread.title,
+      });
+      if (answer.response !== 1 || !state.workspaces.includes(owner)) break;
+      owner.threads = owner.threads.filter((x) => x.id !== d.id);
+      if (!owner.threads.length) owner.conversations = [];
+      chat.ensureThreads(owner);
+      publish();
+      break;
+    }
+    case "chatAttach": {
+      if (active()?.private)
+        throw Error("Файлы недоступны в приватной вкладке");
+      const pick = await dialog.showOpenDialog(win, {
+        properties: ["openFile", "multiSelections"],
+        filters: [
+          {
+            name: "Текст и код",
+            extensions: [
+              "txt",
+              "md",
+              "json",
+              "csv",
+              "js",
+              "ts",
+              "jsx",
+              "tsx",
+              "py",
+              "css",
+              "html",
+              "yaml",
+              "yml",
+              "rs",
+              "c",
+              "cpp",
+              "sql",
+            ],
+          },
+        ],
+      });
+      if (pick.canceled) return [];
+      const files = [];
+      for (const file of pick.filePaths.slice(0, 4)) {
+        if (fs.statSync(file).size > 100000)
+          throw Error("Файл слишком большой");
+        files.push({
+          name: path.basename(file),
+          text: fs.readFileSync(file, "utf8"),
+        });
+      }
+      return chat.attachments(files);
+    }
+    case "copyText":
+      clipboard.writeText(String(d.text || "").slice(0, 100000));
+      return;
+    case "clearChat":
+      if (controller) throw Error("Сначала остановите генерацию");
+      chat.ensureThreads(ws()).messages.length = 0;
+      publish();
+      break;
+    case "contextPreview": {
+      const owner = ws();
+      const t = d.id ? owner.tabs.find((tab) => tab.id === d.id) : active();
+      if (!state.settings.context || !t || t.private)
+        throw Error("Передача контекста выключена");
+      let text = t.url + "\n" + t.title;
+      if (t.url.startsWith("atom://")) {
+        if (t.url === home) text += "\nСтраница новой вкладки Atom.";
+        if (t.url === "atom://plan")
+          text +=
+            "\n" +
+            (owner.tasks || [])
+              .map((task) => (task.done ? "✓ " : "○ ") + task.text)
+              .join("\n");
+      } else {
+        const wc = ensure(t)?.webContents;
+        if (wc?.isLoadingMainFrame()) {
+          await new Promise((resolve, reject) => {
+            const timer = setTimeout(
+              () => reject(Error("Страница загружается слишком долго")),
+              10000,
+            );
+            wc.once("did-finish-load", () => {
+              clearTimeout(timer);
+              resolve();
+            });
+            wc.once("did-fail-load", () => {
+              clearTimeout(timer);
+              reject(Error("Не удалось загрузить страницу"));
+            });
+          });
+        }
+        if (ws() !== owner || wc?.isDestroyed())
+          throw Error("Пространство изменилось");
+        if (wc)
+          text +=
+            "\n" +
+            String(await wc.executeJavaScript("document.body.innerText")).slice(
+              0,
+              24000,
+            );
+      }
+      return { id: t.id, title: t.title, text };
+    }
+    case "readPage": {
+      const t = active(),
+        wc = views.get(t.id)?.webContents;
+      if (!wc) throw Error("Режим чтения доступен для веб-страниц");
+      const data = await wc.executeJavaScript(
+        "(()=>{const e=document.querySelector('article, main, [role=main]')||document.body;return {text:e.innerText,headings:[...e.querySelectorAll('h1,h2,h3')].map(x=>x.innerText).slice(0,40)}})()",
+      );
+      return {
+        title: t.title,
+        url: t.url,
+        text: String(data.text).slice(0, 100000),
+        headings: data.headings,
+      };
+    }
+    case "agentPlan": {
+      const urls = (Array.isArray(d.urls) ? d.urls : [])
+        .slice(0, 20)
+        .map((u) => {
+          let parsed;
+          try {
+            parsed = new URL(u);
+          } catch {
+            throw Error("Нужны HTTP(S) URL");
+          }
+          if (!["http:", "https:"].includes(parsed.protocol))
+            throw Error("Нужны HTTP(S) URL");
+          return normalize(parsed.href);
+        });
+      if (!urls.length) throw Error("Добавьте адреса");
+      ws().agent = {
+        status: "ready",
+        steps: urls.map((url) =>
+          validateStep({ tool: "open_url", args: { url } }),
+        ),
+      };
+      publish();
+      break;
+    }
+    case "agentPlanAI": {
+      if (active()?.private)
+        throw Error("Агент недоступен в приватной вкладке");
+      if (agentController) throw Error("План уже создаётся");
+      const goal = String(d.goal || "")
+        .trim()
+        .slice(0, 8000);
+      if (!goal) throw Error("Опишите задачу");
+      const owner = ws();
+      agentController = new AbortController();
+      try {
+        const response = await fetch(
+          state.settings.endpoint + "/chat/completions",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}),
+            },
+            body: JSON.stringify({
+              model: state.settings.model,
+              stream: false,
+              messages: [
+                {
+                  role: "system",
+                  content:
+                    'Составь план задачи. Верни только JSON вида {"steps":[{"tool":"имя","args":{}}]}. От 1 до 8 шагов. Доступные инструменты и параметры: ' +
+                    JSON.stringify(agentTools) +
+                    ". Не утверждай, что действия уже выполнены.",
+                },
+                { role: "user", content: goal },
+              ],
+            }),
+            signal: AbortSignal.any([
+              agentController.signal,
+              AbortSignal.timeout(45000),
+            ]),
+            redirect: "error",
+          },
+        );
+        if (!response.ok) throw Error("API: " + response.status);
+        const data = await response.json();
+        const steps = parsePlan(data.choices?.[0]?.message?.content);
+        if (!state.workspaces.includes(owner))
+          throw Error("Пространство удалено");
+        owner.agent = { goal, status: "ready", steps };
+        publish();
+      } finally {
+        agentController = null;
+      }
+      break;
+    }
+    case "agentStep": {
+      if (active()?.private)
+        throw Error("Агент недоступен в приватной вкладке");
+      const a = ws().agent;
+      if (!a || a.status !== "ready") throw Error("План остановлен");
+      const step = a.steps.find((x) => x.status === "pending");
+      if (!step) break;
+      const owner = ws(),
+        t = active();
+      const checked = validateStep(
+        step.tool ? step : { tool: "open_url", args: { url: step.url } },
+      );
+      step.tool = checked.tool;
+      step.args = checked.args;
+      step.status = "running";
+      a.status = "running";
+      publish();
+      try {
+        if (step.tool === "open_url") {
+          add(step.args.url);
+          step.result = "Вкладка открыта";
+        }
+        if (step.tool === "search") {
+          const engine = engines[state.settings.searchEngine] || engines.google;
+          add(engine.url + encodeURIComponent(step.args.query));
+          step.result = "Поиск открыт";
+        }
+        if (step.tool === "list_tabs")
+          step.result = owner.tabs
+            .filter((x) => !x.private)
+            .map((x) => x.title + " · " + x.url)
+            .join("\n")
+            .slice(0, 16000);
+        if (step.tool === "read_page") {
+          if (t.private) throw Error("Приватная страница недоступна");
+          const wc = views.get(t.id)?.webContents;
+          step.result =
+            t.url +
+            "\n" +
+            (wc
+              ? String(
+                  await wc.executeJavaScript("document.body.innerText"),
+                ).slice(0, 16000)
+              : t.title);
+        }
+        if (step.tool === "create_note") {
+          owner.notes = ((owner.notes || "") + "\n\n" + step.args.text).slice(
+            0,
+            200000,
+          );
+          step.result = "Заметка сохранена";
+        }
+        if (step.tool === "format_json")
+          step.result = JSON.stringify(
+            JSON.parse(step.args.text),
+            null,
+            2,
+          ).slice(0, 16000);
+        step.status = "done";
+        step.at = Date.now();
+        if (a.status !== "stopped")
+          a.status = a.steps.some((x) => x.status === "pending")
+            ? "ready"
+            : "completed";
+      } catch (e) {
+        step.status = "failed";
+        step.result = e.message;
+        a.status = "stopped";
+        throw e;
+      } finally {
+        publish();
+      }
+      break;
+    }
+    case "agentStop": {
+      agentController?.abort();
+      if (ws().agent) ws().agent.status = "stopped";
+      publish();
+      break;
+    }
+    case "httpRequest": {
+      if (httpController) throw Error("Запрос уже выполняется");
+      httpController = new AbortController();
+      try {
+        return await requestHttp(
+          d,
+          AbortSignal.any([httpController.signal, AbortSignal.timeout(30000)]),
+        );
+      } finally {
+        httpController = null;
+      }
+    }
+    case "httpCancel":
+      httpController?.abort();
+      return;
+    case "cancelAI":
+      controller?.abort();
+      break;
+    case "ai": {
+      if (active()?.private) throw Error("AI недоступен в приватной вкладке");
+      if (controller) throw Error("Запрос уже выполняется");
+      const prompt = String(d.prompt || "").slice(0, 16000);
+      if (!prompt) break;
+      const target = ws();
+      const thread = chat.ensureThreads(target);
+      if (thread.title === "Новый диалог") thread.title = prompt.slice(0, 60);
+      thread.updatedAt = Date.now();
+      thread.messages.push({
+        role: "user",
+        content: prompt,
+        attachments: chat.attachments(d.attachments),
+      });
+      if (thread.messages.length > 100)
+        thread.messages.splice(0, thread.messages.length - 100);
+      publish();
+      controller = new AbortController();
+      let answer = "";
+      try {
+        const mode = Object.hasOwn(chat.modes, d.mode)
+          ? d.mode
+          : state.settings.aiMode;
+        const messages = chat.requestMessages(
+          thread.messages,
+          mode,
+          state.settings.context ? d.context : "",
+        );
+        const model =
+          state.settings.aiModeModels?.[mode] || state.settings.model;
+        const res = await fetch(state.settings.endpoint + "/chat/completions", {
+          method: "POST",
+          redirect: "error",
+          headers: {
+            "Content-Type": "application/json",
+            ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}),
+          },
+          body: JSON.stringify({
+            model,
+            messages,
+            stream: true,
+            ...(Number.isFinite(state.settings.aiTemperature)
+              ? { temperature: state.settings.aiTemperature }
+              : {}),
+          }),
+          signal: AbortSignal.any([
+            controller.signal,
+            AbortSignal.timeout(180000),
+          ]),
+        });
+        if (!res.ok) throw Error("API: " + res.status);
+        answer = await chat.readChatResponse(res, (text) => {
+          answer = text;
+          if (win && !win.isDestroyed())
+            win.webContents.send("atom:stream", {
+              text,
+              workspaceId: target.id,
+              threadId: thread.id,
+            });
+        });
+      } catch (err) {
+        answer += answer
+          ? "\n[Запрос остановлен]"
+          : "Ошибка запроса: " + err.message + ". Проверьте настройки AI.";
+      } finally {
+        thread.messages.push({
+          role: "assistant",
+          content: answer || "Пустой ответ",
+        });
+        controller = null;
+        publish();
+        win.webContents.send("atom:stream", null);
+      }
+      break;
+    }
+    default:
+      throw Error("Unknown action");
+  }
+  return snapshot();
+});

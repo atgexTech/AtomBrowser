@@ -1,0 +1,195 @@
+.weekly {
+  padding: 32px;
+  color: #e3e8f1;
+  background: radial-gradient(ellipse at top right, #27304c, #101720 70%);
+  min-height: 100%;
+}
+.weekly h1 {
+  font-size: 32px;
+  margin: 0 0 8px;
+}
+.weekly p {
+  color: #a6b1c2;
+}
+.weekly form,
+.task,
+.workspaceRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.weekly form {
+  margin-top: 22px;
+}
+.weekly form input {
+  flex: 1;
+}
+.weekly form button,
+.workspaceRow button:last-child {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #303653;
+}
+.task {
+  padding: 10px 0;
+  border-bottom: 1px solid #303b48;
+}
+.task label,
+.workspaceRow span,
+.workspaceRow button:first-child {
+  flex: 1;
+}
+.groupLabel {
+  display: block;
+  color: #9eabbd;
+  font-size: 10px;
+}
+.shortcuts {
+  padding: 0 0 8px;
+}
+.shortcuts:empty {
+  display: none;
+}
+.notionIcon {
+  font:
+    bold 18px Georgia,
+    serif;
+  color: #111;
+  background: #f0f3f5;
+  border: 1px solid #87909b;
+  border-radius: 3px;
+  width: 22px;
+  height: 23px;
+  display: grid;
+  place-items: center;
+}
+.readerDialog {
+  width: min(1100px, 94vw);
+  height: 90vh;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+}
+.readerControls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.readerControls label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.readerControls input {
+  width: 90px;
+  padding: 0;
+}
+.readerText {
+  overflow: auto;
+  white-space: pre-wrap;
+  line-height: 1.65;
+  margin: 0 auto;
+  width: 100%;
+  padding: 0 12px 20px;
+}
+.readerText h1 {
+  font-size: 1.8em;
+  margin: 12px 0;
+}
+.mode textarea {
+  min-height: 100px;
+  resize: vertical;
+}
+.messageCode {
+  background: #101720;
+  border: 1px solid #354153;
+  border-radius: 8px;
+  padding: 10px;
+  overflow: auto;
+  white-space: pre;
+}
+.messageLink {
+  display: inline;
+  padding: 0;
+  color: #3acde9;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+header {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+header button,
+header .tab {
+  -webkit-app-region: no-drag;
+}
+.windowControls {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  margin-right: -16px;
+}
+.windowControls button {
+  width: 43px;
+  height: 100%;
+  font-size: 20px;
+  color: #c5cfdf;
+}
+.windowControls button:last-child:hover {
+  background: #b83d4e;
+  color: white;
+}
+.sourceChoice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sourceChoice input {
+  flex: none;
+}
+.context svg.contextLocked {
+  color: #a6b1c2;
+}
+.knowledgePanel,
+.knowledgePanel section,
+.knowledgePanel details {
+  display: grid;
+  gap: 10px;
+}
+.knowledgePanel p {
+  margin: 0;
+  color: #a6b1c2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.knowledgePanel form,
+.knowledgeActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.knowledgePanel form input,
+.knowledgePanel label input:not([type="checkbox"]) {
+  flex: 1;
+  min-width: 100px;
+}
+.knowledgePanel label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.knowledgePanel article {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #394658;
+  border-radius: 10px;
+}
+.knowledgePanel article p {
+  max-height: 160px;
+  overflow: auto;
+}
+.knowledgePanel summary {
+  cursor: pointer;
+}

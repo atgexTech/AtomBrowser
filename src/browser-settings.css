@@ -1,0 +1,278 @@
+.left {
+  position: relative;
+  overflow-y: auto;
+  overflow-x: hidden;
+  flex-shrink: 0;
+}
+.left .workspace > span,
+.left .add > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebarResize {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.sidebarResize:hover,
+.sidebarResize:active {
+  background: #2acbea80;
+}
+.sidebar-compact {
+  padding-inline: 5px;
+}
+.sidebar-compact .workspace,
+.sidebar-compact .sideTabs button,
+.sidebar-compact .add,
+.sidebar-compact nav button {
+  justify-content: center;
+  padding-inline: 0;
+  gap: 0;
+}
+.sidebar-compact .workspace > span,
+.sidebar-compact .workspace svg:last-child,
+.sidebar-compact .sideTabs button > span,
+.sidebar-compact .sideTabs button > b,
+.sidebar-compact .add > span,
+.sidebar-compact nav button > span,
+.sidebar-compact .pro {
+  display: none;
+}
+.sidebar-compact .sideTabs button {
+  height: 39px;
+}
+.sidebar-compact .sideTabs i,
+.sidebar-compact nav svg {
+  flex: none;
+}
+.tabs {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.tabs .tab {
+  flex: 0 0 auto;
+}
+.bookmarksBar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 14px;
+  min-height: 36px;
+  overflow-x: auto;
+  flex: none;
+  border-bottom: 1px solid var(--line);
+}
+.addressSuggestions {
+  flex: none;
+  display: grid;
+  max-height: 260px;
+  overflow: auto;
+  width: min(800px, 85%);
+  align-self: center;
+  margin: 3px 0 8px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.addressSuggestions button {
+  justify-content: flex-start;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 7px;
+}
+.addressSuggestions button.chosen {
+  background: #6474ad40;
+}
+.addressSuggestions button span,
+.addressSuggestions button b,
+.addressSuggestions button small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.addressSuggestions button span {
+  display: grid;
+}
+.addressSuggestions button small {
+  color: var(--muted);
+}
+.bookmarksBar button {
+  white-space: nowrap;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+.bookmarksBar span {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settingsDialog {
+  width: min(840px, 94vw);
+  height: min(680px, 88vh);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.browserSettings {
+  display: grid;
+  grid-template-columns: 195px minmax(0, 1fr);
+  min-height: 0;
+  gap: 18px;
+}
+.browserSettings nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-right: 1px solid var(--line);
+  padding-right: 10px;
+}
+.browserSettings nav button {
+  justify-content: flex-start;
+  text-align: left;
+  background: transparent !important;
+  color: var(--muted);
+}
+.browserSettings nav button.chosen {
+  background: #5864a438 !important;
+  color: inherit;
+}
+.settingsContent {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 13px;
+  padding: 0 8px 12px 0;
+}
+.settingsContent h3,
+.settingsContent h4,
+.settingsContent p {
+  margin: 0;
+}
+.settingsContent p,
+.settingsContent small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.settingField {
+  display: grid;
+  gap: 6px;
+}
+.settingField input[type="range"] {
+  padding: 0;
+  accent-color: var(--cyan);
+}
+.settingToggle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.settingToggle span {
+  display: grid;
+  gap: 4px;
+}
+.settingToggle input,
+.settingsContent input[type="checkbox"] {
+  accent-color: #7866e4;
+}
+.settingActions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.shortcutList {
+  display: grid;
+  gap: 7px;
+}
+.shortcutList > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+}
+.shortcutList kbd {
+  background: #6474ad28;
+  border-radius: 5px;
+  padding: 3px 6px;
+  white-space: nowrap;
+}
+.settingsContent .settingButton {
+  align-self: flex-start;
+}
+.statusError {
+  color: #ff9a9a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.light > header {
+  background: #e6edf6;
+  color: #263445;
+}
+.light .toolbar {
+  background: #f5f8fc;
+}
+.light .address {
+  background: #fff;
+}
+.light .tab {
+  color: #45566b;
+}
+.light .tab.sel {
+  color: #203047;
+  background: #fff;
+}
+.light .workspace {
+  background: #e0e7f2;
+}
+.light .sideTabs .active {
+  background: #dce5f1;
+  color: #263445;
+}
+.light .startPage {
+  background:
+    radial-gradient(ellipse at 50% 0%, #d7edfa 0%, transparent 52%), #edf3fa;
+  color: #263445;
+}
+.light .startContent > p,
+.light .startEngine,
+.light .startLinksHead h2 {
+  color: #52657a;
+}
+.light .startSearch,
+.light .startSuggestions,
+.light .startTile > span {
+  background: #fff;
+  color: #52657a;
+  border-color: #c6d0dd;
+}
+.light .startSearch input {
+  color: #263445;
+}
+.light .startLinks {
+  border-color: #c6d0dd;
+}
+@media (max-width: 720px) {
+  .browserSettings {
+    grid-template-columns: 1fr;
+  }
+  .browserSettings nav {
+    flex-direction: row;
+    overflow-x: auto;
+    border-right: 0;
+    padding: 0;
+  }
+}

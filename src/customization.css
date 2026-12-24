@@ -1,0 +1,336 @@
+.app {
+  font-size: calc(15px * var(--font-scale, 1));
+}
+.app
+  :is(
+    input,
+    textarea,
+    select,
+    .dialog,
+    .workspace,
+    .address,
+    .composer,
+    .context,
+    .bubble,
+    .startSearch,
+    .startTile > span,
+    .action
+  ) {
+  border-radius: var(--corner, 10px);
+}
+.app .startMark,
+.app .brand strong {
+  color: var(--accent);
+}
+.app .send,
+.app .startSearch button {
+  background: var(--accent);
+  color: #10232e;
+}
+.app .sideTabs .active,
+.app .aitabs .chosen {
+  box-shadow: inset 3px 0 var(--accent);
+}
+.app.wallpaper-solid .startPage {
+  background: var(--bg);
+}
+.app.wallpaper-grid .startPage {
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(
+      color-mix(in srgb, var(--accent) 12%, transparent) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--accent) 12%, transparent) 1px,
+      transparent 1px
+    );
+  background-size: 32px 32px;
+}
+.app.wallpaper-glow .startPage {
+  background:
+    radial-gradient(
+      ellipse at 50% 0%,
+      color-mix(in srgb, var(--accent) 35%, var(--bg)),
+      transparent 65%
+    ),
+    var(--bg);
+}
+.app.wallpaper-aurora .startPage {
+  background:
+    radial-gradient(
+      ellipse at 50% 0%,
+      color-mix(in srgb, var(--accent) 20%, var(--bg)),
+      transparent 52%
+    ),
+    var(--bg);
+}
+.density-compact .left nav button {
+  height: 29px;
+}
+.density-compact .sideTabs button {
+  height: 34px;
+}
+.density-compact .ai {
+  gap: 7px;
+  padding-block: 8px;
+}
+.density-spacious .left nav button {
+  height: 42px;
+}
+.density-spacious .sideTabs button {
+  height: 50px;
+}
+.density-spacious .ai {
+  gap: 17px;
+  padding-block: 20px;
+}
+.appearanceDesigner {
+  display: grid;
+  gap: 12px;
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
+}
+.themePresets {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.themePresets button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.themePresets button.selected {
+  outline: 1px solid var(--accent);
+}
+.themePresets i {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+}
+.themePreview {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--preview-surface);
+  color: #edf4ff;
+}
+.themePreview > div {
+  display: flex;
+  gap: 5px;
+  padding: 8px;
+  background: #0003;
+}
+.themePreview i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--preview-accent);
+}
+.themePreview section {
+  display: grid;
+  gap: 3px;
+  padding: 12px;
+  border-left: 4px solid var(--preview-accent);
+}
+.themePreview span {
+  opacity: 0.8;
+  font-size: 12px;
+}
+.appearanceDesigner input[type="color"] {
+  width: 100%;
+  height: 38px;
+  padding: 3px;
+  cursor: pointer;
+}
+.chatControls {
+  display: grid;
+  gap: 7px;
+  flex: none;
+}
+.threadControls,
+.aiModeLabel,
+.messageMeta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.threadControls select,
+.aiModeLabel select {
+  min-width: 0;
+  flex: 1;
+  padding: 5px;
+}
+.threadControls button,
+.messageMeta button {
+  padding: 4px;
+  border-radius: 6px;
+}
+.aiModeLabel,
+.promptTemplates {
+  font-size: 12px;
+  color: var(--muted);
+}
+.promptTemplates summary,
+.aiAdvanced summary {
+  cursor: pointer;
+}
+.promptTemplates summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.promptTemplates > div {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding-top: 5px;
+}
+.promptTemplates button {
+  background: #6474ad28;
+  border-radius: 6px;
+  padding: 4px 7px;
+}
+.messageMeta {
+  justify-content: space-between;
+  opacity: 0.8;
+  margin-bottom: 5px;
+}
+.composer .attachmentPreview {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+}
+.composer .attachmentPreview > div {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+}
+.attachmentPreview details {
+  min-width: 0;
+  flex: 1;
+  font-size: 12px;
+}
+.attachmentPreview summary {
+  cursor: pointer;
+}
+.attachmentPreview pre {
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 120px;
+}
+.aiAdvanced label {
+  display: grid;
+  gap: 5px;
+  margin: 8px 0;
+}
+.extensionDialog {
+  width: min(660px, 94vw);
+}
+.extensionManager,
+.extensionManager form,
+.extensionManager label {
+  display: grid;
+  gap: 10px;
+}
+.extensionManager p,
+.extensionManager h3 {
+  margin: 0;
+}
+.extensionManager small,
+.extensionManager details {
+  color: var(--muted);
+}
+.extensionManager form,
+.extensionManager article {
+  border: 1px solid var(--line);
+  border-radius: var(--corner, 10px);
+  padding: 12px;
+}
+.extensionManager article {
+  display: grid;
+  gap: 9px;
+}
+.extensionManager details summary {
+  cursor: pointer;
+}
+.extensionTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.extensionTitle svg {
+  color: var(--accent);
+}
+.extensionToolbarIcon img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+.app {
+  accent-color: var(--accent);
+}
+.app .send,
+.app .startSearch button {
+  color: var(--accent-ink);
+}
+.app .startSearch:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.app .startMark {
+  text-shadow: 0 0 28px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.app:not(.light)
+  :is(
+    .toolbar,
+    .address,
+    .workspace,
+    .tab.sel,
+    .sideTabs .active,
+    .context,
+    .bubble,
+    .composer,
+    .dialog,
+    .menubox,
+    .startSearch,
+    .startTile > span
+  ) {
+  background-color: color-mix(in srgb, var(--panel) 90%, #718096);
+  background-image: none;
+}
+.app:not(.light) :is(.tab.sel, .sideTabs .active, .workspace) {
+  background-color: color-mix(in srgb, var(--panel) 78%, #718096);
+}
+.app:not(.light) :is(.dialog, .menubox) {
+  background-color: var(--panel);
+}
+.app:not(.light) > header,
+.app:not(.light) .toolbar {
+  background-color: var(--bg);
+}
+.app:not(.light) .startSearch input {
+  color: inherit;
+}
+.app .dialog,
+.app .menubox {
+  border-color: var(--line);
+}
+.app.light .dialog,
+.app.light .menubox {
+  background: var(--panel);
+  color: #263445;
+}
+.app.light .dialog :is(input, textarea, select) {
+  background: #fff;
+  color: #263445;
+  border-color: var(--line);
+}
+.app.light .dialog button:not(.dialoghead button) {
+  background-color: color-mix(in srgb, var(--accent) 12%, #e0e7f2);
+}
+.app .dialog button:not(.dialoghead button) {
+  border-radius: var(--corner);
+}

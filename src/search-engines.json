@@ -1,0 +1,6 @@
+{
+  "google": { "name": "Google", "url": "https://www.google.com/search?q=" },
+  "bing": { "name": "Bing", "url": "https://www.bing.com/search?q=" },
+  "duckduckgo": { "name": "DuckDuckGo", "url": "https://duckduckgo.com/?q=" },
+  "yandex": { "name": "Яндекс", "url": "https://yandex.ru/search/?text=" }
+}

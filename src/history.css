@@ -1,0 +1,228 @@
+.left > :not(.sidebarResize) {
+  flex-shrink: 0;
+}
+.left nav button span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebarShortcuts {
+  margin: 3px 0 8px;
+  border-block: 1px solid var(--line);
+  padding: 5px 0;
+}
+.shortcutsHeading {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+}
+.shortcutsHeading button {
+  padding: 5px;
+  border-radius: 7px;
+}
+.shortcutsHeading button:first-child {
+  flex: 1;
+  justify-content: flex-start;
+  font-size: 12px;
+  font-weight: 600;
+}
+.shortcutsHeading button:first-child span {
+  flex: 1;
+  text-align: left;
+}
+.sidebarShortcuts .shortcuts {
+  padding: 2px 0;
+}
+.sidebarShortcuts .shortcuts button {
+  height: 34px;
+}
+.sidebarShortcuts .shortcuts i {
+  width: 22px;
+  justify-content: center;
+}
+.sidebar-compact .shortcutsHeading {
+  justify-content: center;
+}
+.sidebar-compact .shortcutsHeading button:first-child {
+  flex: none;
+}
+.sidebar-compact .shortcutsHeading span,
+.sidebar-compact .shortcutsHeading button:first-child svg:last-child,
+.sidebar-compact .shortcutsHeading button:last-child {
+  display: none;
+}
+.historyPage {
+  max-width: 1050px;
+  margin: 0 auto;
+  padding: clamp(20px, 3vw, 44px);
+}
+.historyHeading {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  margin-bottom: 22px;
+}
+.historyHeadingIcon {
+  width: 50px;
+  height: 50px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+.historyHeading h1 {
+  margin: 0;
+  font-size: clamp(27px, 3vw, 39px);
+  line-height: 1.15;
+}
+.historyHeading p,
+.historyEmpty span {
+  color: var(--muted);
+  margin: 4px 0 0;
+}
+.historyToolbar,
+.historyClear,
+.historySearch {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.historyToolbar {
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+.historySearch {
+  flex: 1;
+  min-width: min(230px, 100%);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--corner);
+  padding: 0 10px;
+  color: var(--muted);
+}
+.historySearch:focus-within {
+  border-color: var(--accent);
+}
+.historySearch input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  outline: 0;
+  padding: 11px 2px;
+}
+.historyClear select,
+.historyClear button {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: inherit;
+  border-radius: var(--corner);
+  padding: 9px;
+}
+.historyGroup {
+  margin: 20px 0;
+}
+.historyGroup h2 {
+  font-size: 16px;
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.historyRows {
+  border: 1px solid var(--line);
+  border-radius: var(--corner);
+  background: var(--panel);
+  overflow: hidden;
+}
+.historyRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  min-width: 0;
+}
+.historyRow + .historyRow {
+  border-top: 1px solid var(--line);
+}
+.historyRow time {
+  width: 43px;
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.historyVisit {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 4px;
+  border-radius: 8px;
+}
+.historyIcon {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+  border-radius: 8px;
+  color: var(--accent);
+}
+.historyText {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.historyText b,
+.historyText small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.historyText b {
+  font-size: 14px;
+  font-weight: 600;
+}
+.historyText small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.historyAction {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  color: var(--muted);
+}
+.historyEmpty {
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: var(--muted);
+  border: 1px dashed var(--line);
+  border-radius: var(--corner);
+}
+.app.light .historyPage {
+  color: #263445;
+}
+@media (max-width: 700px) {
+  .historyRow {
+    gap: 4px;
+    padding-inline: 5px;
+  }
+  .historyRow time {
+    width: 36px;
+  }
+  .historyClear {
+    flex-wrap: wrap;
+  }
+}
