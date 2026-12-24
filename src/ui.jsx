@@ -1375,7 +1375,7 @@ function App() {
             {error} ×
           </button>
         )}
-        {liveUpdate?.state === "ready" && <button className="updateReadyButton" onClick={() => open("Обновления")}>Обновление готово</button>}
+        {(liveUpdate || s.update)?.state === "ready" && <button className="updateReadyButton" onClick={() => open("Обновления")}>Обновление готово</button>}
         <button onClick={() => open("Масштаб")}>
           ▣　{Math.round(zoom * 100)}%
         </button>

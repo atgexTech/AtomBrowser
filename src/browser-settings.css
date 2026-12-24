@@ -276,3 +276,46 @@
     padding: 0;
   }
 }
+
+.updateSettings,
+.updateVersion,
+.updateStatus {
+  display: grid;
+  gap: 10px;
+}
+.updateVersion {
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--corner, 10px);
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+}
+.updateVersion > svg {
+  color: var(--accent);
+}
+.updateVersion > div {
+  display: grid;
+  gap: 4px;
+}
+.updateVersion small,
+.updateSettings > small {
+  color: var(--muted);
+}
+.updateStatus {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--corner, 10px);
+  background: var(--panel);
+}
+.updateStatus span {
+  color: var(--muted);
+}
+.updateStatus progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.updateReadyButton {
+  color: var(--accent);
+  border: 1px solid var(--line);
+}

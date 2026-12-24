@@ -1181,6 +1181,8 @@ function init() {
     win.webContents.on("did-finish-load", () => {
       setTimeout(async () => {
         try {
+          if (app.isPackaged && (!updater?.canInstall || updater.status().current !== require("../package.json").version))
+            throw Error("Packaged updater configuration failed");
           const ok = await win.webContents.executeJavaScript(
             "!!document.querySelector('.startSearch input') && !!document.querySelector('.aititle')",
           );
@@ -1198,13 +1200,17 @@ function init() {
             document.querySelector('button[title^="Показать или скрыть левую панель"]').click(); await wait();
             [...document.querySelectorAll('.left nav button')].find(x=>x.textContent.includes('Настройки')).click(); await wait();
             const settings=!!document.querySelector('.browserSettings') && !!document.querySelector('.appearanceDesigner input[type=color]');
+            [...document.querySelectorAll('.browserSettings nav button')].find(x=>x.textContent.includes('Обновления')).click(); await wait();
+            const updates=!!document.querySelector('.updateSettings .updateStatus');
+            [...document.querySelectorAll('.updateSettings button')].find(x=>x.textContent.includes('Проверить сейчас')).click(); await wait();
+            const checked=document.querySelector('.updateStatus')?.textContent.includes('Опубликованные релизы не найдены');
             document.querySelector('.dialoghead button').click(); await wait();
             document.querySelector('button[title="Расширения"]').click(); await wait();
             const extensions=!!document.querySelector('.extensionManager form');
             document.querySelector('.dialoghead button').click(); await wait();
             const chat=!!document.querySelector('.chatControls');
             [...document.querySelectorAll('.left nav button')].find(x=>x.textContent.includes('Настройки')).click(); await wait();
-            return hidden && settings && extensions && chat;
+            return hidden && settings && updates && checked && extensions && chat;
           })()`);
           if (!settingsUi) throw Error("Sidebar or settings UI failed");
           const marketUi = await win.webContents.executeJavaScript(`(async()=>{
@@ -1558,8 +1564,7 @@ function init() {
   });
 }
 if (hasInstanceLock) app.whenReady().then(async () => {
-  if (!process.env.ATOM_SMOKE) {
-    try {
+  try {
       const installDir = path.dirname(process.execPath);
       const helperSource = path.join(__dirname, "update-helper.ps1");
       const canInstall = process.platform === "win32" && process.arch === "x64" && app.isPackaged &&
@@ -1567,11 +1572,12 @@ if (hasInstanceLock) app.whenReady().then(async () => {
       updater = new GitHubUpdater({
         repo: updateConfig.repository, current: app.getVersion(),
         dir: path.join(app.getPath("userData"), "updates"), canInstall, installDir, helperSource,
+        ...(process.env.ATOM_SMOKE ? { fetcher: async () => new Response(null, { status: 404 }) } : {}),
         onChange: (status) => { if (win && !win.isDestroyed()) win.webContents.send("atom:update", status); },
       });
-      if (await updater.applyOnStartup()) { app.quit(); return; }
-    } catch (e) { console.error("Update initialization:", e); }
-  }
+      if (process.env.ATOM_SMOKE && app.isPackaged && !canInstall) throw Error("Packaged updater unavailable");
+      if (!process.env.ATOM_SMOKE && await updater.applyOnStartup()) { app.quit(); return; }
+  } catch (e) { console.error("Update initialization:", e); }
   init();
   updater?.start();
 });

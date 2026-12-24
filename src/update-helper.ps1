@@ -51,7 +51,11 @@ try {
   $parentExited = $true
   if (!(Test-Path -LiteralPath (Join-Path $install 'Atom Browser.exe') -PathType Leaf)) { throw 'Invalid installation directory.' }
   if ((Get-Item -LiteralPath $install).Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'Installation directory is a link.' }
-  if ((Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -ne $Sha256) { throw 'Archive checksum mismatch.' }
+  $archiveStream = [System.IO.File]::OpenRead($Archive)
+  $archiveHash = [System.Security.Cryptography.SHA256]::Create()
+  try { $actualHash = [BitConverter]::ToString($archiveHash.ComputeHash($archiveStream)).Replace('-', '') }
+  finally { $archiveStream.Dispose(); $archiveHash.Dispose() }
+  if ($actualHash -ne $Sha256) { throw 'Archive checksum mismatch.' }
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   [System.IO.Directory]::CreateDirectory($stage) | Out-Null
   $stagePrefix = [System.IO.Path]::GetFullPath($stage) + '\'
