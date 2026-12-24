@@ -283,6 +283,12 @@
 .app .startMark {
   text-shadow: 0 0 28px color-mix(in srgb, var(--accent) 40%, transparent);
 }
+.previewLogo {
+  width: 24px;
+  height: 24px;
+  vertical-align: middle;
+  object-fit: contain;
+}
 .app:not(.light)
   :is(
     .toolbar,

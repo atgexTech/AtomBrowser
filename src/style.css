@@ -90,6 +90,25 @@ header {
   align-items: center;
   gap: 10px;
 }
+.brandLogo {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+}
+.aboutBrowser {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.aboutBrowser img {
+  width: 80px;
+  height: 80px;
+  object-fit: contain;
+}
+.aboutBrowser h2,
+.aboutBrowser p {
+  margin: 0;
+}
 .brand strong,
 .newpage strong {
   font-size: 32px;

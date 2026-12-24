@@ -62,7 +62,7 @@ export function NewTabPage({
     <div className="startPage">
       <div className="startContent">
         <div className="startMark" aria-hidden="true">
-          A
+          <img src="atom-logo.png" alt="" />
         </div>
         <h1>{privateTab ? "Приватная вкладка" : "Новая вкладка"}</h1>
         <p>

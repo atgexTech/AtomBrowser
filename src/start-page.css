@@ -22,6 +22,11 @@
   color: #36d5f3;
   text-shadow: 0 0 28px #23bce85c;
 }
+.startMark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
 .startContent h1 {
   margin: 0;
   font-size: clamp(29px, 3vw, 43px);

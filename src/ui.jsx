@@ -569,7 +569,7 @@ function App() {
     >
       <header>
         <div className="brand">
-          <strong>A</strong> Atom
+          <img className="brandLogo" src="atom-logo.png" alt="" /> Atom
         </div>
         <div className="tabs">
           {w.tabs.map((z) => (
@@ -1375,7 +1375,14 @@ function App() {
             {error} ×
           </button>
         )}
-        {(liveUpdate || s.update)?.state === "ready" && <button className="updateReadyButton" onClick={() => open("Обновления")}>Обновление готово</button>}
+        {(liveUpdate || s.update)?.state === "ready" && (
+          <button
+            className="updateReadyButton"
+            onClick={() => open("Обновления")}
+          >
+            Обновление готово
+          </button>
+        )}
         <button onClick={() => open("Масштаб")}>
           ▣　{Math.round(zoom * 100)}%
         </button>
@@ -1591,7 +1598,9 @@ function App() {
                     ? "privacy"
                     : modal === "Настройки разрешений"
                       ? "permissions"
-                    : modal === "Обновления" ? "updates" : "appearance"
+                      : modal === "Обновления"
+                        ? "updates"
+                        : "appearance"
                 }
               />
             )}

@@ -94,6 +94,10 @@ try {
       !(Test-Path -LiteralPath $packageFile -PathType Leaf)) { throw 'Incomplete browser package.' }
   $package = [System.IO.File]::ReadAllText($packageFile) | ConvertFrom-Json
   if ($package.name -ne 'atom-browser' -or $package.version -ne $Version) { throw 'Package version mismatch.' }
+  $uninstaller = Join-Path $install 'Uninstall Atom Browser.exe'
+  if ([System.IO.File]::Exists($uninstaller)) {
+    [System.IO.File]::Copy($uninstaller, (Join-Path $stage 'Uninstall Atom Browser.exe'), $false)
+  }
   Move-WithRetry $install $backup
   try { Move-WithRetry $stage $install; $swapped = $true }
   catch { Move-WithRetry $backup $install; throw }

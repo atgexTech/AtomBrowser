@@ -1,7 +1,10 @@
 {
   "name": "atom-browser",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
+  "description": "Atom Browser by Atgex",
+  "author": "Atgex",
+  "homepage": "https://atgex.tech",
   "main": "src/main.cjs",
   "scripts": {
     "build": "node scripts/build.cjs",
@@ -11,6 +14,7 @@
     "format": "prettier --write src scripts tests",
     "smoke": "npm run build && node scripts/smoke.cjs",
     "package:win": "node scripts/package-windows.cjs",
+    "installer:win": "node scripts/create-installer.cjs",
     "archive:win": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/create-update-archive.ps1"
   },
   "dependencies": {
@@ -21,7 +25,12 @@
   },
   "devDependencies": {
     "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.25.0",
-    "prettier": "^3.10.3"
+    "prettier": "^3.10.3",
+    "rcedit": "^5.0.2"
+  },
+  "overrides": {
+    "tar": "8.0.2"
   }
 }

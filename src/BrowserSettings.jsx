@@ -9,6 +9,7 @@ import {
   KeyRound,
   Sparkles,
   RefreshCw,
+  Info,
 } from "lucide-react";
 import engines from "./search-engines.json";
 import { AppearanceDesigner } from "./AppearanceDesigner";
@@ -24,6 +25,7 @@ const sections = [
   ["keyboard", "Горячие клавиши", Keyboard],
   ["ai", "AI Workspace", Sparkles],
   ["updates", "Обновления", RefreshCw],
+  ["about", "О браузере", Info],
 ];
 
 export function BrowserSettings({
@@ -424,6 +426,19 @@ export function BrowserSettings({
           </div>
         )}
         {section === "updates" && <UpdateSettings update={update} act={act} />}
+        {section === "about" && (
+          <section className="aboutBrowser">
+            <img src="atom-logo.png" alt="" />
+            <h2>Atom Browser {update?.current || ""}</h2>
+            <p>Разработано Atgex</p>
+            <button
+              className="settingButton"
+              onClick={() => act("new", { url: "https://atgex.tech" })}
+            >
+              atgex.tech
+            </button>
+          </section>
+        )}
         {section === "ai" && (
           <>
             <p>Настройте провайдера, модель и передачу контекста страниц.</p>

@@ -1170,6 +1170,7 @@ function init() {
     minHeight: 600,
     backgroundColor: "#101720",
     title: "Atom Browser",
+    icon: path.join(__dirname, "../dist/atom-logo.ico"),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,

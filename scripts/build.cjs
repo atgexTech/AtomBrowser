@@ -10,3 +10,5 @@ esbuild.buildSync({
   define: { "process.env.NODE_ENV": '"production"' },
 });
 fs.copyFileSync("src/index.html", "dist/index.html");
+for (const name of ["atom-logo.png", "atom-logo.ico"])
+  fs.copyFileSync("src/assets/" + name, "dist/" + name);

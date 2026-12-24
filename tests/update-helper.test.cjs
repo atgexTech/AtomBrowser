@@ -17,6 +17,10 @@ test(
     fs.mkdirSync(install);
     fs.mkdirSync(updates);
     fs.writeFileSync(path.join(install, "Atom Browser.exe"), "old");
+    fs.writeFileSync(
+      path.join(install, "Uninstall Atom Browser.exe"),
+      "uninstaller",
+    );
     const files = {
       "Atom Browser.exe": strToU8("new"),
       "resources/app/package.json": strToU8(
@@ -79,6 +83,13 @@ test(
       );
       const applied = JSON.parse(
         fs.readFileSync(path.join(updates, "applied.json"), "utf8"),
+      );
+      assert.equal(
+        fs.readFileSync(
+          path.join(install, "Uninstall Atom Browser.exe"),
+          "utf8",
+        ),
+        "uninstaller",
       );
       assert.equal(
         fs.readFileSync(path.join(applied.backup, "Atom Browser.exe"), "utf8"),

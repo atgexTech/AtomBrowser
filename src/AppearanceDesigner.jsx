@@ -47,7 +47,10 @@ export function AppearanceDesigner({ settings: s, act }) {
           <i />
         </div>
         <section>
-          <b>Atom Browser</b>
+          <b>
+            <img className="previewLogo" src="atom-logo.png" alt="" /> Atom
+            Browser
+          </b>
           <span>Предпросмотр оформления</span>
         </section>
       </div>
