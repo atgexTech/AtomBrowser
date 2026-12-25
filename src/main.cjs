@@ -72,7 +72,8 @@ let win,
   controller = null,
   agentController = null,
   httpController = null,
-  logs = [];
+  logs = [],
+  fullscreenTab = null;
 let updater = null;
 const watchedSessions = new WeakSet();
 const extensionSessions = new WeakMap();
@@ -207,6 +208,7 @@ function configurePermissions(ses, owner, privateTab) {
     }
   };
   ses.setPermissionCheckHandler((wc, p, origin, details) => {
+    if (p === "fullscreen") return true;
     const permission =
       p === "media" ? p + ":" + (details.mediaType || "unknown") : p;
     const key = keyFor(
@@ -220,6 +222,10 @@ function configurePermissions(ses, owner, privateTab) {
     );
   });
   ses.setPermissionRequestHandler(async (wc, p, callback, details) => {
+    if (p === "fullscreen") {
+      callback(views.get(active()?.id)?.webContents === wc);
+      return;
+    }
     const kinds =
       p === "media"
         ? details.mediaTypes?.length
@@ -586,21 +592,36 @@ function publish() {
   if (win && !win.isDestroyed()) win.webContents.send("atom:state", snapshot());
   layout();
 }
+function exitFullscreen() {
+  const wc = views.get(fullscreenTab)?.webContents;
+  fullscreenTab = null;
+  if (!wc || wc.isDestroyed()) return;
+  wc.executeJavaScript(
+    "document.fullscreenElement && document.exitFullscreen()",
+    true,
+  ).catch(() => {});
+  win.setFullScreen(false);
+}
 function layout() {
+  if (fullscreenTab && active()?.id !== fullscreenTab) exitFullscreen();
   for (const [id, v] of views) {
+    const full = id === fullscreenTab;
+    const [width, height] = full ? win.getContentSize() : [];
+    const area = full ? { x: 0, y: 0, width, height } : bounds;
     const show =
-      visible &&
+      (full || visible) &&
       active()?.id === id &&
       !active()?.error &&
-      bounds.width > 0 &&
-      bounds.height > 0;
+      area.width > 0 &&
+      area.height > 0;
     v.setVisible(show);
-    if (show) v.setBounds(bounds);
+    if (show) v.setBounds(area);
   }
 }
 function removeView(id) {
   const v = views.get(id);
   if (v) {
+    if (id === fullscreenTab) exitFullscreen();
     win.contentView.removeChildView(v);
     v.webContents.close();
     views.delete(id);
@@ -692,6 +713,17 @@ function ensure(t) {
   v.setVisible(false);
   const wc = v.webContents;
   wc.on("dom-ready", () => applyWebScrollbar(wc));
+  wc.on("enter-html-full-screen", () => {
+    fullscreenTab = t.id;
+    win.setFullScreen(true);
+    layout();
+  });
+  wc.on("leave-html-full-screen", () => {
+    if (fullscreenTab !== t.id) return;
+    fullscreenTab = null;
+    win.setFullScreen(false);
+    layout();
+  });
   wc.setZoomFactor(t.zoom || state.settings.defaultZoom || 1);
   wc.setAudioMuted(!!t.muted);
   delete t.discarded;
@@ -1178,6 +1210,8 @@ function init() {
       nodeIntegration: false,
     },
   });
+  for (const event of ["resize", "enter-full-screen", "leave-full-screen"])
+    win.on(event, () => layout());
   if (process.env.ATOM_SMOKE)
     win.webContents.on("did-finish-load", () => {
       setTimeout(async () => {
