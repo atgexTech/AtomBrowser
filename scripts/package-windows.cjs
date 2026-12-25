@@ -1,6 +1,46 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const portableRuntimeDependencies = ["fflate", "ajv", "ajv-formats"];
+
+function runtimePackageRoot(name, from) {
+  let resolved;
+  try {
+    resolved = require.resolve(name, { paths: [from] });
+  } catch {
+    throw Error("Не найдена runtime-зависимость: " + name);
+  }
+  let current = path.dirname(resolved);
+  while (true) {
+    const manifest = path.join(current, "package.json");
+    if (fs.existsSync(manifest)) {
+      try {
+        if (JSON.parse(fs.readFileSync(manifest, "utf8")).name === name)
+          return current;
+      } catch {}
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  throw Error("Не удалось определить runtime-зависимость: " + name);
+}
+
+function copyRuntimePackage(root, app, name, seen = new Set(), from = root) {
+  const source = runtimePackageRoot(name, from);
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(source, "package.json"), "utf8"),
+  );
+  const key = name + "@" + manifest.version;
+  if (seen.has(key)) return;
+  seen.add(key);
+  for (const dependency of Object.keys(manifest.dependencies || {}))
+    copyRuntimePackage(root, app, dependency, seen, source);
+  const destination = path.join(app, "node_modules", ...name.split("/"));
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  if (!fs.existsSync(destination))
+    fs.cpSync(source, destination, { recursive: true });
+}
 
 async function packageWindows() {
   if (process.platform !== "win32" || process.arch !== "x64")
@@ -59,11 +99,9 @@ async function packageWindows() {
     path.join(output, "resources", "native", "atom-auth-client.exe"),
   );
   fs.mkdirSync(path.join(app, "node_modules"), { recursive: true });
-  fs.cpSync(
-    path.join(root, "node_modules", "fflate"),
-    path.join(app, "node_modules", "fflate"),
-    { recursive: true },
-  );
+  const copiedRuntimePackages = new Set();
+  for (const name of portableRuntimeDependencies)
+    copyRuntimePackage(root, app, name, copiedRuntimePackages);
   fs.writeFileSync(
     path.join(app, "package.json"),
     JSON.stringify(
@@ -74,7 +112,15 @@ async function packageWindows() {
   );
   console.log("Готово: " + path.join(output, "Atom Browser.exe"));
 }
-packageWindows().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (require.main === module)
+  packageWindows().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+
+module.exports = {
+  copyRuntimePackage,
+  packageWindows,
+  portableRuntimeDependencies,
+  runtimePackageRoot,
+};
