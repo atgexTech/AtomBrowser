@@ -12,6 +12,7 @@ const {
   releaseInfo,
   allowedDownload,
   hashFile,
+  launchHelper,
 } = require("../src/github-updater.cjs");
 const repo = "atgexTech/AtomBrowser";
 function release(bytes, version = "0.6.1") {
@@ -133,3 +134,47 @@ test("invalid checksum and failed installs never become ready automatically", as
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+test(
+  "update helper handoff survives an immediate PowerShell exit",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "atom-launch-test-"));
+    const params = `param(
+  [string]$InstallDir,
+  [string]$Archive,
+  [string]$Sha256,
+  [string]$Version,
+  [string]$UpdatesDir,
+  [int]$ParentPid,
+  [string]$Handshake
+)
+`;
+    const args = {
+      installDir: "C:\\Atom",
+      archive: path.join(dir, "package.zip"),
+      sha256: "a".repeat(64),
+      version: "1.0.1",
+      updatesDir: dir,
+      pid: 0,
+    };
+    try {
+      const handoff = path.join(dir, "handoff.ps1");
+      fs.writeFileSync(
+        handoff,
+        params + "[System.IO.File]::WriteAllText($Handshake, 'ready')\nexit 0\n",
+      );
+      await assert.doesNotReject(() =>
+        launchHelper({ ...args, helper: handoff }),
+      );
+
+      const noHandoff = path.join(dir, "no-handoff.ps1");
+      fs.writeFileSync(noHandoff, params + "exit 0\n");
+      await assert.rejects(
+        () => launchHelper({ ...args, helper: noHandoff }),
+        /до подтверждения запуска/,
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);

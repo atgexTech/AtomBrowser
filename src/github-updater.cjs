@@ -223,9 +223,17 @@ function launchHelper({
         "-Handshake",
         handshake,
       ],
-      { cwd: updatesDir, detached: true, windowsHide: true, stdio: "ignore" },
+      { cwd: updatesDir, windowsHide: true, stdio: "ignore" },
     );
     let done = false;
+    let poll, timeout;
+    const ready = () => {
+      try {
+        return fs.readFileSync(handshake, "utf8").trim() === "ready";
+      } catch {
+        return false;
+      }
+    };
     const finish = (error) => {
       if (done) return;
       done = true;
@@ -244,17 +252,29 @@ function launchHelper({
         resolve();
       }
     };
-    const poll = setInterval(() => {
-      if (fs.existsSync(handshake)) finish();
-    }, 100);
-    const timeout = setTimeout(
+    const finishWhenReady = () => {
+      if (ready()) finish();
+    };
+    poll = setInterval(finishWhenReady, 50);
+    timeout = setTimeout(
       () => finish(Error("Установщик не запустился")),
       15000,
     );
+    child.once("spawn", finishWhenReady);
     child.once("error", finish);
-    child.once("exit", (code) =>
-      finish(Error("Установщик завершился · " + code)),
-    );
+    child.once("exit", (code, signal) => {
+      if (ready()) {
+        finish();
+        return;
+      }
+      const status = code === null ? signal : code;
+      finish(
+        Error(
+          "Обновление завершилось до подтверждения запуска" +
+            (status === null || status === undefined ? "" : " · " + status),
+        ),
+      );
+    });
   });
 }
 class GitHubUpdater {
