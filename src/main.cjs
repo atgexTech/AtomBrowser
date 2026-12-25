@@ -258,6 +258,7 @@ function configurePermissions(ses, owner, privateTab) {
     }
   };
   ses.setPermissionCheckHandler((wc, p, origin, details) => {
+    if (p === "fullscreen") return true;
     const permission =
       p === "media" ? p + ":" + (details.mediaType || "unknown") : p;
     const key = keyFor(
@@ -277,6 +278,10 @@ function configurePermissions(ses, owner, privateTab) {
     );
   });
   ses.setPermissionRequestHandler(async (wc, p, callback, details) => {
+    if (p === "fullscreen") {
+      callback(views.get(active()?.id)?.webContents === wc);
+      return;
+    }
     const kinds =
       p === "media"
         ? details.mediaTypes?.length
@@ -1487,6 +1492,7 @@ async function init() {
       nodeIntegration: false,
     },
   });
+  win.on("resize", layout);
   win.on("maximize", publish);
   win.on("unmaximize", publish);
   win.on("enter-full-screen", publish);
