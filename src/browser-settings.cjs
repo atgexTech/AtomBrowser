@@ -145,4 +145,4 @@ function networkDecision(details, settings) {
   }
   return {};
 }
-module.exports = { defaults, browserPatch, webHome, networkDecision };
+module.exports = { defaults, browserPatch, webHome, networkDecision, localHost };

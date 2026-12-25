@@ -3,6 +3,11 @@ productName: Atom Browser
 copyright: Copyright Atgex
 directories:
   output: release/installers
+extraResources:
+  - from: release/native
+    to: native
+    filter:
+      - atom-auth-client*
 win:
   target: nsis
   icon: src/assets/atom-logo.ico
@@ -19,3 +24,16 @@ nsis:
   installerIcon: src/assets/atom-logo.ico
   uninstallerIcon: src/assets/atom-logo.ico
   deleteAppDataOnUninstall: false
+mac:
+  target:
+    - dmg
+    - zip
+  category: public.app-category.developer-tools
+  artifactName: AtomBrowser-${version}-${arch}.${ext}
+linux:
+  target:
+    - AppImage
+    - deb
+    - rpm
+  category: Development;WebBrowser;
+  artifactName: AtomBrowser-${version}-${arch}.${ext}

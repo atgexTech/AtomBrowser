@@ -1,0 +1,119 @@
+.downloadsPage {
+  max-width: 1050px;
+  margin: 0 auto;
+  padding: clamp(20px, 3vw, 44px);
+}
+.downloadsToolbar,
+.downloadCard,
+.downloadActions,
+.pageErrorActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.downloadsToolbar {
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+.downloadsToolbar label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 180px;
+  padding: 0 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--corner, 10px);
+  color: var(--muted);
+}
+.downloadsToolbar input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+.downloadsToolbar button,
+.downloadActions button,
+.pageErrorActions button {
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--corner, 10px);
+  background: var(--panel);
+}
+.downloadsToolbar button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.downloadGroup {
+  margin: 20px 0;
+}
+.downloadGroup h2 {
+  font-size: 15px;
+  color: var(--muted);
+  margin: 0 0 8px;
+}
+.downloadCard {
+  padding: 14px;
+  margin-bottom: 7px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--corner, 10px);
+}
+.downloadFileIcon,
+.pageErrorIcon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+}
+.downloadDetails {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.downloadDetails b,
+.downloadDetails small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.downloadDetails small,
+.downloadDetails span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.downloadDetails progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+}
+.downloadActions {
+  flex: none;
+}
+.downloadActions button {
+  padding: 8px;
+}
+.pageError {
+  max-width: 660px;
+  margin: 0 auto;
+  padding: clamp(25px, 6vw, 80px) 25px;
+}
+.pageError h1 {
+  margin: 16px 0 8px;
+  font-size: clamp(24px, 3vw, 36px);
+}
+.pageError p,
+.pageError code {
+  color: var(--muted);
+}
+.pageErrorActions {
+  flex-wrap: wrap;
+  margin-top: 20px;
+}

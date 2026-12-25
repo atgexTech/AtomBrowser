@@ -152,6 +152,24 @@
   gap: 13px;
   padding: 0 8px 12px 0;
 }
+.accountSettings {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 560px;
+}
+.accountSettings form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  width: 100%;
+}
+.accountSettings strong {
+  font-size: 18px;
+  color: var(--cyan);
+}
 .settingsContent h3,
 .settingsContent h4,
 .settingsContent p {

@@ -5,3 +5,4 @@ target/
 .npm-cache/
 .smoke-data/
 release/
+.task-cache/

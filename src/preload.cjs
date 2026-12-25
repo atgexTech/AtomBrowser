@@ -16,6 +16,11 @@ contextBridge.exposeInMainWorld("atom", {
     ipcRenderer.on("atom:update", h);
     return () => ipcRenderer.removeListener("atom:update", h);
   },
+  downloads: (fn) => {
+    const h = (_, entries) => fn(entries);
+    ipcRenderer.on("atom:downloads", h);
+    return () => ipcRenderer.removeListener("atom:downloads", h);
+  },
 });
 contextBridge.exposeInMainWorld("atomFocus", {
   on: (fn) => {

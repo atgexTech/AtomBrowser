@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Globe, Search, ListChecks, History } from "lucide-react";
+import { Globe, Search, ListChecks, History, Download } from "lucide-react";
 import { ServiceIcon } from "./ServiceIcon";
 
 export function iconFor(url, icons = {}) {
@@ -17,6 +17,7 @@ export function SiteIcon({ url, icon = "", size = 20 }) {
     return <Search size={size} />;
   if (url === "atom://plan") return <ListChecks size={size} />;
   if (url === "atom://history") return <History size={size} />;
+  if (url === "atom://downloads") return <Download size={size} />;
   const service = ServiceIcon({ url, size });
   if (service) return service;
   return icon.startsWith("data:image/") && !failed ? (

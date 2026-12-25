@@ -1,6 +1,6 @@
 {
   "name": "atom-browser",
-  "version": "0.6.1",
+  "version": "1.0.0",
   "private": true,
   "description": "Atom Browser by Atgex",
   "author": "Atgex",
@@ -15,6 +15,9 @@
     "smoke": "npm run build && node scripts/smoke.cjs",
     "package:win": "node scripts/package-windows.cjs",
     "installer:win": "node scripts/create-installer.cjs",
+    "package:linux": "npm run build && electron-builder --linux AppImage deb rpm --publish never",
+    "package:mac": "npm run build && electron-builder --mac dmg zip --publish never",
+    "accounts:server": "docker compose -f server/docker-compose.yml --env-file server/.env up --build",
     "archive:win": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/create-update-archive.ps1"
   },
   "dependencies": {

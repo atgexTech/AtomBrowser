@@ -9,11 +9,14 @@ const {
   shell,
   clipboard,
   nativeTheme,
+  safeStorage,
 } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
+const { spawn } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 if (process.env.ATOM_SMOKE) {
+  app.disableHardwareAcceleration();
   const dir = path.join(process.cwd(), ".smoke-data");
   fs.mkdirSync(dir, { recursive: true });
   app.setPath("userData", dir);
@@ -21,6 +24,10 @@ if (process.env.ATOM_SMOKE) {
     path.join(dir, "last-smoke-result.json"),
     JSON.stringify({ status: "running" }),
   );
+} else if (!app.isPackaged && process.env.ATOM_USER_DATA_DIR) {
+  const dir = path.resolve(process.env.ATOM_USER_DATA_DIR);
+  fs.mkdirSync(dir, { recursive: true });
+  app.setPath("userData", dir);
 }
 function smokeResult(result) {
   if (process.env.ATOM_SMOKE)
@@ -42,6 +49,12 @@ const knowledge = require("./knowledge.cjs");
 const chat = require("./chat-runtime.cjs");
 const { seedShortcuts, sanitizeShortcuts } = require("./shortcuts.cjs");
 const { historyCutoff } = require("./history.cjs");
+const {
+  httpsOrigin,
+  certificateFingerprint,
+  canOverride,
+  matchesGrant,
+} = require("./site-security.cjs");
 const { scrollbarCss } = require("./scrollbars.cjs");
 const { GitHubUpdater } = require("./github-updater.cjs");
 const updateConfig = require("./update-config.json");
@@ -68,12 +81,17 @@ let win,
   bounds = { x: 0, y: 0, width: 0, height: 0 },
   visible = true,
   views = new Map(),
+  htmlFullscreenTab = null,
+  manualFullscreen = false,
   apiKey = "",
   controller = null,
   agentController = null,
   httpController = null,
   logs = [];
 let updater = null;
+let accountSession = null;
+let accountApiBase = "https://accounts.atgex.tech";
+let accountStorageAvailable = false;
 const watchedSessions = new WeakSet();
 const extensionSessions = new WeakMap();
 const extensionLoads = new WeakMap();
@@ -81,6 +99,39 @@ const extensionPopups = new Map();
 const configuredSessions = new WeakSet();
 const temporaryPermissions = new WeakMap();
 const downloadItems = new Map();
+const certificateTabs = new WeakMap();
+const certificateGrants = new Map();
+const certificateChallenges = new Map();
+app.on(
+  "certificate-error",
+  (event, wc, url, error, certificate, callback, isMainFrame) => {
+    const tab = wc && certificateTabs.get(wc);
+    if (!tab) return;
+    const fingerprint = certificateFingerprint(certificate);
+    const grant = certificateGrants.get(wc.id);
+    event.preventDefault();
+    if (
+      canOverride(error, url, fingerprint) &&
+      matchesGrant(grant, url, fingerprint)
+    ) {
+      callback(true);
+      return;
+    }
+    if (isMainFrame) {
+      const challenge = { url, error, fingerprint };
+      certificateChallenges.set(wc.id, challenge);
+      tab.certificate = {
+        error,
+        canContinue: canOverride(error, url, fingerprint),
+      };
+      tab.error = error;
+      tab.url = url;
+      tab.title = new URL(url).hostname;
+    }
+    callback(false);
+    if (isMainFrame) publish();
+  },
+);
 const scrollbarStyles = new WeakMap();
 async function applyWebScrollbar(wc) {
   if (wc.isDestroyed() || !/^https?:\/\//i.test(wc.getURL())) return;
@@ -210,9 +261,15 @@ function configurePermissions(ses, owner, privateTab) {
     const permission =
       p === "media" ? p + ":" + (details.mediaType || "unknown") : p;
     const key = keyFor(
-      details.securityOrigin || origin || wc?.getURL(),
+      details?.securityOrigin || origin || wc?.getURL(),
       permission,
     );
+    if (p === "fullscreen")
+      return (
+        !!key &&
+        !!wc &&
+        views.get(active()?.id)?.webContents === wc
+      );
     return (
       !!key &&
       (temporary.get(key) === true ||
@@ -228,10 +285,18 @@ function configurePermissions(ses, owner, privateTab) {
         : [null];
     const keys = kinds.map((kind) =>
       keyFor(
-        details.securityOrigin || details.requestingUrl || wc.getURL(),
+        details?.securityOrigin || details?.requestingUrl || wc?.getURL(),
         kind ? p + ":" + kind : p,
       ),
     );
+    if (p === "fullscreen") {
+      callback(
+        keys.every(Boolean) &&
+          !!wc &&
+          views.get(active()?.id)?.webContents === wc,
+      );
+      return;
+    }
     if (
       keys.some((key) => !key) ||
       !["media", "geolocation", "notifications", "clipboard-read"].includes(
@@ -572,6 +637,13 @@ function snapshot() {
     history: ws().history || [],
     logs,
     hasKey: !!apiKey,
+    account: {
+      apiBase: accountApiBase,
+      user: accountSession?.user || null,
+      secureStorage: accountStorageAvailable,
+    },
+    fullScreen: !!win && !win.isDestroyed() && win.isFullScreen(),
+    maximized: !!win && !win.isDestroyed() && win.isMaximized(),
     update: updater?.status() || null,
     effectiveTheme:
       state.settings.theme === "system"
@@ -581,12 +653,160 @@ function snapshot() {
         : state.settings.theme,
   };
 }
+function normalizedAccountBase(value) {
+  const parsed = new URL(String(value || ""));
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+  if (
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash ||
+    !(parsed.protocol === "https:" || (parsed.protocol === "http:" && local))
+  )
+    throw Error(
+      "Сервер аккаунтов должен использовать HTTPS. HTTP разрешён только для localhost.",
+    );
+  return parsed.href.replace(/\/$/, "");
+}
+function accountTokenFile() {
+  return path.join(app.getPath("userData"), "account-session.bin");
+}
+async function saveAccountSession() {
+  if (!accountSession) {
+    try {
+      fs.rmSync(accountTokenFile(), { force: true });
+    } catch {}
+    return;
+  }
+  if (!accountStorageAvailable)
+    throw Error(
+      "Системное защищённое хранилище недоступно; токены не будут записаны на диск.",
+    );
+  const encrypted = await safeStorage.encryptStringAsync(
+    JSON.stringify(accountSession),
+  );
+  const file = accountTokenFile(),
+    temporary = file + ".tmp";
+  fs.writeFileSync(temporary, encrypted, { mode: 0o600 });
+  fs.renameSync(temporary, file);
+}
+async function loadAccountSession() {
+  try {
+    accountStorageAvailable = await safeStorage.isAsyncEncryptionAvailable();
+  } catch (error) {
+    accountStorageAvailable = false;
+    console.warn("Account secure storage is unavailable:", error.message);
+    return;
+  }
+  if (!accountStorageAvailable) return;
+  try {
+    const file = accountTokenFile();
+    if (!fs.existsSync(file)) return;
+    const decrypted = await safeStorage.decryptStringAsync(
+      fs.readFileSync(file),
+    );
+    accountSession = JSON.parse(decrypted.result);
+    accountApiBase = normalizedAccountBase(
+      accountSession.apiBase || accountApiBase,
+    );
+    if (
+      !(accountSession.access_token || accountSession.accessToken) ||
+      !(accountSession.refresh_token || accountSession.refreshToken) ||
+      !accountSession.user
+    )
+      throw Error("Invalid saved session");
+  } catch (error) {
+    console.warn("Account session could not be restored:", error.message);
+    accountSession = null;
+  }
+}
+function callAccountClient(input) {
+  const name =
+    "atom-auth-client" + (process.platform === "win32" ? ".exe" : "");
+  const executable = app.isPackaged
+    ? path.join(process.resourcesPath, "native", name)
+    : path.join(__dirname, "../release/native", name);
+  if (!fs.existsSync(executable))
+    throw Error("Rust account client is missing. Rebuild Atom Browser.");
+  return new Promise((resolve, reject) => {
+    const child = spawn(executable, [], {
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stdout = "",
+      stderr = "",
+      settled = false;
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      error ? reject(error) : resolve(value);
+    };
+    const timer = setTimeout(() => {
+      child.kill();
+      finish(Error("Сервер аккаунтов не ответил за 20 секунд."));
+    }, 22000);
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (value) => {
+      stdout += value;
+      if (stdout.length > 1024 * 1024) {
+        child.kill();
+        finish(Error("Слишком большой ответ сервера аккаунтов."));
+      }
+    });
+    child.stderr.on("data", (value) => {
+      stderr += value.slice(0, 2048);
+    });
+    child.on("error", (error) => finish(error));
+    child.on("close", (code) => {
+      if (code !== 0) {
+        finish(Error("Rust account client failed: " + stderr.slice(0, 300)));
+        return;
+      }
+      try {
+        finish(null, JSON.parse(stdout));
+      } catch {
+        finish(Error("Rust account client returned invalid data."));
+      }
+    });
+    child.stdin.end(JSON.stringify(input));
+  });
+}
+async function accountCall(operation, values = {}) {
+  return callAccountClient({ base_url: accountApiBase, operation, ...values });
+}
 function publish() {
   save();
   if (win && !win.isDestroyed()) win.webContents.send("atom:state", snapshot());
   layout();
 }
+function toggleFullscreen() {
+  if (!win || win.isDestroyed()) return;
+  manualFullscreen = !manualFullscreen;
+  win.setFullScreen(manualFullscreen || htmlFullscreenTab !== null);
+}
+function setHtmlFullscreen(id, entered) {
+  if (!win || win.isDestroyed()) return;
+  if (entered) {
+    if (htmlFullscreenTab === id) return;
+    htmlFullscreenTab = id;
+    if (!win.isFullScreen()) win.setFullScreen(true);
+  } else {
+    if (htmlFullscreenTab !== id) return;
+    htmlFullscreenTab = null;
+    win.setFullScreen(manualFullscreen);
+  }
+  layout();
+}
 function layout() {
+  const fullscreenBounds =
+    htmlFullscreenTab !== null && win && !win.isDestroyed()
+      ? (() => {
+          const { width, height } = win.getContentBounds();
+          return { x: 0, y: 0, width, height };
+        })()
+      : null;
   for (const [id, v] of views) {
     const show =
       visible &&
@@ -595,12 +815,16 @@ function layout() {
       bounds.width > 0 &&
       bounds.height > 0;
     v.setVisible(show);
-    if (show) v.setBounds(bounds);
+    if (show) v.setBounds(id === htmlFullscreenTab ? fullscreenBounds : bounds);
   }
 }
 function removeView(id) {
+  if (htmlFullscreenTab === id) setHtmlFullscreen(id, false);
   const v = views.get(id);
   if (v) {
+    certificateGrants.delete(v.webContents.id);
+    certificateChallenges.delete(v.webContents.id);
+    certificateTabs.delete(v.webContents);
     win.contentView.removeChildView(v);
     v.webContents.close();
     views.delete(id);
@@ -627,6 +851,10 @@ function watchDownloads(partition) {
       url: item.getURL(),
       status: "progress",
       at: Date.now(),
+      received: 0,
+      total: item.getTotalBytes(),
+      speed: 0,
+      canResume: item.canResume(),
     };
     state.downloads = [entry, ...(state.downloads || [])].slice(0, 200);
     downloadItems.set(entry.id, item);
@@ -658,10 +886,31 @@ function watchDownloads(partition) {
       });
     }
     publish();
+    let lastUpdate = 0;
+    item.on("updated", (_, status) => {
+      entry.received = item.getReceivedBytes();
+      entry.total = item.getTotalBytes();
+      entry.speed = item.getCurrentBytesPerSecond();
+      entry.canResume = item.canResume();
+      entry.status = item.isPaused()
+        ? "paused"
+        : status === "interrupted"
+          ? "interrupted"
+          : "progress";
+      if (Date.now() - lastUpdate > 250 && win && !win.isDestroyed()) {
+        lastUpdate = Date.now();
+        win.webContents.send("atom:downloads", state.downloads);
+      }
+    });
     item.once("done", (_, status) => {
       downloadItems.delete(entry.id);
       entry.status = status;
       entry.path = item.getSavePath();
+      entry.received = item.getReceivedBytes();
+      entry.total = item.getTotalBytes();
+      entry.speed = 0;
+      entry.canResume = false;
+      if (entry.path) entry.name = path.basename(entry.path);
       publish();
     });
   });
@@ -691,6 +940,9 @@ function ensure(t) {
   win.contentView.addChildView(v);
   v.setVisible(false);
   const wc = v.webContents;
+  wc.on("enter-html-full-screen", () => setHtmlFullscreen(t.id, true));
+  wc.on("leave-html-full-screen", () => setHtmlFullscreen(t.id, false));
+  certificateTabs.set(wc, t);
   wc.on("dom-ready", () => applyWebScrollbar(wc));
   wc.setZoomFactor(t.zoom || state.settings.defaultZoom || 1);
   wc.setAudioMuted(!!t.muted);
@@ -817,6 +1069,22 @@ function ensure(t) {
   });
   wc.on("before-input-event", (event, input) => {
     if (input.type !== "keyDown") return;
+    if (input.key === "F11") {
+      event.preventDefault();
+      if (htmlFullscreenTab === t.id)
+        wc.executeJavaScript("document.exitFullscreen?.()", true).catch(
+          () => {},
+        );
+      else toggleFullscreen();
+      return;
+    }
+    if (input.key === "Escape" && htmlFullscreenTab === t.id) return;
+    if (input.key === "Escape" && manualFullscreen) {
+      event.preventDefault();
+      manualFullscreen = false;
+      win.setFullScreen(false);
+      return;
+    }
     if (input.alt && ["Left", "Right"].includes(input.key)) {
       event.preventDefault();
       traverse(input.key === "Left" ? -1 : 1);
@@ -922,6 +1190,11 @@ function ensure(t) {
     try {
       if (!/^https?:\/\//i.test(event.url)) throw Error("Недопустимый URL");
       normalize(event.url);
+      if (
+        event.isMainFrame !== false &&
+        httpsOrigin(event.url) !== certificateGrants.get(wc.id)?.origin
+      )
+        certificateGrants.delete(wc.id);
     } catch {
       event.preventDefault();
     }
@@ -930,6 +1203,10 @@ function ensure(t) {
   wc.on("will-redirect", validateNavigation);
   const update = (url) => {
     if (url && !url.startsWith("atom://")) {
+      delete t.certificate;
+      certificateChallenges.delete(wc.id);
+      if (httpsOrigin(url) !== certificateGrants.get(wc.id)?.origin)
+        certificateGrants.delete(wc.id);
       if (originOf(t.url) !== originOf(url)) {
         delete t.icon;
         if (!t.private && owner.siteIcons?.[originOf(url)])
@@ -971,6 +1248,11 @@ function ensure(t) {
   wc.on("did-fail-load", (_, code, desc, url, main) => {
     if (main && code !== -3) {
       t.error = desc;
+      if (/^https?:\/\//i.test(url)) {
+        pushTrail(t, url);
+        t.url = url;
+        t.title = new URL(url).hostname;
+      }
       logs.push({ level: "error", message: desc + " " + url });
       publish();
     }
@@ -992,6 +1274,8 @@ function ensure(t) {
 }
 function select(id) {
   if (ws().tabs.some((t) => t.id === id)) {
+    if (htmlFullscreenTab && htmlFullscreenTab !== id)
+      setHtmlFullscreen(htmlFullscreenTab, false);
     if (active()?.id !== id)
       views.get(active()?.id)?.webContents.stopFindInPage("clearSelection");
     if (active()?.id !== id)
@@ -1035,7 +1319,15 @@ function add(url = "atom://new", privateTab = false) {
   return t;
 }
 function loadTab(t, url) {
+  if (htmlFullscreenTab === t.id) setHtmlFullscreen(t.id, false);
   delete t.error;
+  delete t.certificate;
+  const webContents = views.get(t.id)?.webContents;
+  if (webContents) {
+    certificateChallenges.delete(webContents.id);
+    if (httpsOrigin(url) !== certificateGrants.get(webContents.id)?.origin)
+      certificateGrants.delete(webContents.id);
+  }
   if (originOf(t.url) !== originOf(url)) {
     delete t.icon;
     if (!t.private && ws().siteIcons?.[originOf(url)])
@@ -1073,6 +1365,7 @@ function close(id) {
   const w = ws(),
     i = w.tabs.findIndex((t) => t.id === id);
   if (i < 0) return;
+  if (htmlFullscreenTab === id) setHtmlFullscreen(id, false);
   const t = w.tabs[i];
   if (t.pinned) return;
   w.tabs.splice(i, 1);
@@ -1093,7 +1386,7 @@ function close(id) {
   ensure(active());
   publish();
 }
-function init() {
+async function init() {
   filename = path.join(app.getPath("userData"), "atom-state.json");
   if (process.env.ATOM_SMOKE) state = initial();
   else {
@@ -1105,6 +1398,13 @@ function init() {
     }
   }
   state.current = ws().id;
+  for (const entry of state.downloads || []) {
+    if (["progress", "paused"].includes(entry.status)) {
+      entry.status = "interrupted";
+      entry.speed = 0;
+      entry.canResume = false;
+    }
+  }
   for (const key of [
     "conversations",
     "notes",
@@ -1126,6 +1426,7 @@ function init() {
     }
     for (const t of workspace.tabs) {
       delete t.loading;
+      delete t.certificate;
       if (t.url === "atom://react") {
         t.url = home;
         t.title = "Новая вкладка";
@@ -1138,6 +1439,14 @@ function init() {
   if (!engines[state.settings.searchEngine])
     state.settings.searchEngine = "google";
   state.settings = { ...browserDefaults, ...state.settings };
+  try {
+    accountApiBase = normalizedAccountBase(
+      state.accountApiBase || accountApiBase,
+    );
+  } catch {
+    accountApiBase = "https://accounts.atgex.tech";
+  }
+  await loadAccountSession();
   nativeTheme.themeSource = ["dark", "light", "system"].includes(
     state.settings.theme,
   )
@@ -1178,11 +1487,48 @@ function init() {
       nodeIntegration: false,
     },
   });
+  win.on("maximize", publish);
+  win.on("unmaximize", publish);
+  win.on("enter-full-screen", publish);
+  win.on("leave-full-screen", () => {
+    if (!htmlFullscreenTab) manualFullscreen = false;
+    publish();
+  });
+  win.on("enter-html-full-screen", () => {
+    if (active()) setHtmlFullscreen(active().id, true);
+  });
+  win.on("leave-html-full-screen", () => {
+    if (htmlFullscreenTab) setHtmlFullscreen(htmlFullscreenTab, false);
+  });
+  win.webContents.on("before-input-event", (event, input) => {
+    if (input.type === "keyDown" && input.key === "F11") {
+      event.preventDefault();
+      if (htmlFullscreenTab)
+        views
+          .get(htmlFullscreenTab)
+          ?.webContents.executeJavaScript("document.exitFullscreen?.()", true)
+          .catch(() => {});
+      else toggleFullscreen();
+    } else if (
+      input.type === "keyDown" &&
+      input.key === "Escape" &&
+      manualFullscreen &&
+      !htmlFullscreenTab
+    ) {
+      event.preventDefault();
+      manualFullscreen = false;
+      win.setFullScreen(false);
+    }
+  });
   if (process.env.ATOM_SMOKE)
     win.webContents.on("did-finish-load", () => {
       setTimeout(async () => {
         try {
-          if (app.isPackaged && (!updater?.canInstall || updater.status().current !== require("../package.json").version))
+          if (
+            app.isPackaged &&
+            (!updater?.canInstall ||
+              updater.status().current !== require("../package.json").version)
+          )
             throw Error("Packaged updater configuration failed");
           const ok = await win.webContents.executeJavaScript(
             "!!document.querySelector('.startSearch input') && !!document.querySelector('.aititle')",
@@ -1211,9 +1557,12 @@ function init() {
             document.querySelector('.dialoghead button').click(); await wait();
             const chat=!!document.querySelector('.chatControls');
             [...document.querySelectorAll('.left nav button')].find(x=>x.textContent.includes('Настройки')).click(); await wait();
-            return hidden && settings && updates && checked && extensions && chat;
+            return {hidden, settings, updates, checked, extensions, chat};
           })()`);
-          if (!settingsUi) throw Error("Sidebar or settings UI failed");
+          if (Object.values(settingsUi).some((value) => !value))
+            throw Error(
+              "Sidebar or settings UI failed: " + JSON.stringify(settingsUi),
+            );
           const marketUi = await win.webContents.executeJavaScript(`(async()=>{
             const wait=()=>new Promise(r=>setTimeout(r,200));
             document.querySelector('.dialoghead button').click(); await wait();
@@ -1258,6 +1607,17 @@ function init() {
           if (!addressUi) throw Error("Address suggestions failed");
           let received;
           const server = require("node:http").createServer((req, res) => {
+            if (req.url === "/download-test") {
+              const body = Buffer.alloc(65536, 65);
+              res.writeHead(200, {
+                "Content-Type": "application/octet-stream",
+                "Content-Disposition":
+                  'attachment; filename="atom-smoke-download.bin"',
+                "Content-Length": body.length,
+              });
+              res.end(body);
+              return;
+            }
             if (req.url === "/v1/embeddings") {
               let body = "";
               req.on("data", (chunk) => (body += chunk));
@@ -1541,6 +1901,97 @@ function init() {
           state.settings = oldSettings;
           ws().agent = oldAgent;
           ws().notes = oldNotes;
+          const downloadDir = fs.mkdtempSync(
+            path.join(process.cwd(), ".smoke-data", "download-"),
+          );
+          try {
+            state.settings = {
+              ...oldSettings,
+              askDownload: false,
+              downloadDir,
+            };
+            const previousIds = new Set(
+              (state.downloads || []).map((x) => x.id),
+            );
+            const downloadTab = add(
+              "http://127.0.0.1:" + server.address().port + "/",
+            );
+            const downloadWc = views.get(downloadTab.id)?.webContents;
+            if (!downloadWc || downloadWc.isDestroyed())
+              throw Error("Download tab was not created");
+            downloadWc.downloadURL(
+              "http://127.0.0.1:" + server.address().port + "/download-test",
+            );
+            let entry;
+            for (let i = 0; i < 100; i++) {
+              entry = state.downloads?.find((x) => !previousIds.has(x.id));
+              if (entry?.status === "completed") break;
+              await new Promise((r) => setTimeout(r, 100));
+            }
+            if (
+              entry?.status !== "completed" ||
+              entry.received !== 65536 ||
+              !fs.existsSync(entry.path)
+            )
+              throw Error("Download failed: " + JSON.stringify(entry));
+            await win.webContents.executeJavaScript(
+              "window.atom.send('downloadsPage')",
+            );
+            await new Promise((r) => setTimeout(r, 300));
+            if (
+              !(await win.webContents.executeJavaScript(
+                "!!document.querySelector('.downloadCard .downloadDetails')",
+              ))
+            )
+              throw Error("Downloads page failed");
+            close(downloadTab.id);
+            state.downloads = (state.downloads || []).filter((x) =>
+              previousIds.has(x.id),
+            );
+          } finally {
+            state.settings = oldSettings;
+            fs.rmSync(downloadDir, { recursive: true, force: true });
+          }
+          if (process.env.ATOM_TLS_FIXTURE) {
+            const fixture = process.env.ATOM_TLS_FIXTURE;
+            const tls = require("node:https").createServer(
+              {
+                key: fs.readFileSync(path.join(fixture, "key.pem")),
+                cert: fs.readFileSync(path.join(fixture, "cert.pem")),
+              },
+              (_, res) => res.end("<title>TLS smoke</title>OK"),
+            );
+            await new Promise((r) => tls.listen(0, "127.0.0.1", r));
+            const tlsTab = add("https://127.0.0.1:" + tls.address().port + "/");
+            try {
+              for (let i = 0; i < 100 && !tlsTab.certificate; i++)
+                await new Promise((r) => setTimeout(r, 100));
+              if (!tlsTab.certificate?.canContinue)
+                throw Error("Certificate warning missing");
+              await win.webContents.executeJavaScript(
+                "window.atom.send('certificateContinue',{id:" +
+                  JSON.stringify(tlsTab.id) +
+                  "})",
+              );
+              for (
+                let i = 0;
+                i < 100 &&
+                (tlsTab.error ||
+                  views.get(tlsTab.id)?.webContents.getTitle() !== "TLS smoke");
+                i++
+              )
+                await new Promise((r) => setTimeout(r, 100));
+              if (
+                tlsTab.error ||
+                views.get(tlsTab.id)?.webContents.getTitle() !== "TLS smoke"
+              )
+                throw Error("Certificate exception failed: " + tlsTab.error);
+            } finally {
+              close(tlsTab.id);
+              tls.closeAllConnections();
+              tls.close();
+            }
+          }
           publish();
           server.close();
           console.log("ATOM_SMOKE_UI_NAVIGATION_PRIVACY_AI", ok);
@@ -1564,25 +2015,48 @@ function init() {
     views.clear();
   });
 }
-if (hasInstanceLock) app.whenReady().then(async () => {
-  try {
+if (hasInstanceLock)
+  app.whenReady().then(async () => {
+    try {
       const installDir = path.dirname(process.execPath);
       const helperSource = path.join(__dirname, "update-helper.ps1");
-      const canInstall = process.platform === "win32" && process.arch === "x64" && app.isPackaged &&
-        path.basename(process.execPath).toLowerCase() === "atom browser.exe" && fs.existsSync(helperSource);
+      const canInstall =
+        process.platform === "win32" &&
+        process.arch === "x64" &&
+        app.isPackaged &&
+        path.basename(process.execPath).toLowerCase() === "atom browser.exe" &&
+        fs.existsSync(helperSource);
       updater = new GitHubUpdater({
-        repo: updateConfig.repository, current: app.getVersion(),
-        dir: path.join(app.getPath("userData"), "updates"), canInstall, installDir, helperSource,
-        ...(process.env.ATOM_SMOKE ? { fetcher: async () => new Response(null, { status: 404 }) } : {}),
-        onChange: (status) => { if (win && !win.isDestroyed()) win.webContents.send("atom:update", status); },
+        repo: updateConfig.repository,
+        current: app.getVersion(),
+        dir: path.join(app.getPath("userData"), "updates"),
+        canInstall,
+        installDir,
+        helperSource,
+        ...(process.env.ATOM_SMOKE
+          ? { fetcher: async () => new Response(null, { status: 404 }) }
+          : {}),
+        onChange: (status) => {
+          if (win && !win.isDestroyed())
+            win.webContents.send("atom:update", status);
+        },
       });
-      if (process.env.ATOM_SMOKE && app.isPackaged && !canInstall) throw Error("Packaged updater unavailable");
-      if (!process.env.ATOM_SMOKE && await updater.applyOnStartup()) { app.quit(); return; }
-  } catch (e) { console.error("Update initialization:", e); }
-  init();
-  updater?.start();
+      if (process.env.ATOM_SMOKE && app.isPackaged && !canInstall)
+        throw Error("Packaged updater unavailable");
+      if (!process.env.ATOM_SMOKE && (await updater.applyOnStartup())) {
+        app.quit();
+        return;
+      }
+    } catch (e) {
+      console.error("Update initialization:", e);
+    }
+    await init();
+    updater?.start();
+  });
+app.on("before-quit", () => {
+  updater?.stop();
+  if (state) save();
 });
-app.on("before-quit", () => { updater?.stop(); if (state) save(); });
 app.on("window-all-closed", () => app.quit());
 ipcMain.handle("atom:action", async (e, type, d = {}) => {
   if (!win || win.isDestroyed()) return;
@@ -1590,12 +2064,90 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
   switch (type) {
     case "get":
       return snapshot();
+    case "account": {
+      const operation = String(d.operation || "");
+      if (operation === "configure") {
+        const nextBase = normalizedAccountBase(d.baseUrl);
+        if (nextBase !== accountApiBase) {
+          accountSession = null;
+          await saveAccountSession();
+        }
+        accountApiBase = nextBase;
+        state.accountApiBase = nextBase;
+        publish();
+        return snapshot().account;
+      }
+      if (operation === "logout") {
+        try {
+          const accessToken =
+            accountSession?.access_token || accountSession?.accessToken;
+          if (accessToken)
+            await accountCall("logout", { access_token: accessToken });
+        } finally {
+          accountSession = null;
+          await saveAccountSession();
+          publish();
+        }
+        return true;
+      }
+      if (operation === "login" || operation === "register") {
+        if (!accountStorageAvailable)
+          throw Error(
+            "Системное защищённое хранилище недоступно; вход отключён, чтобы не сохранять токены без шифрования.",
+          );
+        const result = await accountCall(operation, {
+          email: String(d.email || ""),
+          password: String(d.password || ""),
+        });
+        if (!result.ok)
+          throw Error(result.error || "Не удалось войти в аккаунт");
+        accountSession = { ...result.data, apiBase: accountApiBase };
+        await saveAccountSession();
+        publish();
+        return accountSession.user;
+      }
+      if (operation === "account") {
+        if (!accountSession) return { apiBase: accountApiBase, user: null };
+        const accessToken =
+          accountSession.access_token || accountSession.accessToken;
+        let result = await accountCall("account", {
+          access_token: accessToken,
+        });
+        const refreshToken =
+          accountSession.refresh_token || accountSession.refreshToken;
+        if (!result.ok && result.status === 401 && refreshToken) {
+          const renewed = await accountCall("refresh", {
+            refresh_token: refreshToken,
+          });
+          if (renewed.ok) {
+            accountSession = { ...renewed.data, apiBase: accountApiBase };
+            await saveAccountSession();
+            result = await accountCall("account", {
+              access_token: accountSession.access_token,
+            });
+          } else {
+            accountSession = null;
+            await saveAccountSession();
+            publish();
+            return { apiBase: accountApiBase, user: null };
+          }
+        }
+        if (!result.ok)
+          throw Error(result.error || "Не удалось загрузить аккаунт");
+        accountSession.user = result.data;
+        await saveAccountSession();
+        publish();
+        return result.data;
+      }
+      throw Error("Неизвестное действие аккаунта");
+    }
     case "updateCheck":
       if (!updater) throw Error("Обновления недоступны");
       await updater.check({ manual: true });
       break;
     case "updateAuto":
-      if (!updater || typeof d.enabled !== "boolean") throw Error("Некорректная настройка");
+      if (!updater || typeof d.enabled !== "boolean")
+        throw Error("Некорректная настройка");
       updater.setAuto(d.enabled);
       break;
     case "updateInstall":
@@ -1760,6 +2312,9 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
       if (win.isMaximized()) win.unmaximize();
       else win.maximize();
       return;
+    case "windowFullscreen":
+      toggleFullscreen();
+      return;
     case "windowClose":
       win.close();
       return;
@@ -1861,6 +2416,32 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
       );
       if (existing) select(existing.id);
       else add("atom://history");
+      break;
+    }
+    case "downloadsPage": {
+      const existing = ws().tabs.find(
+        (t) => t.url === "atom://downloads" && !t.private,
+      );
+      if (existing) select(existing.id);
+      else add("atom://downloads");
+      break;
+    }
+    case "certificateContinue": {
+      const t = active(),
+        wc = views.get(t?.id)?.webContents;
+      const challenge = wc && certificateChallenges.get(wc.id);
+      if (
+        !t ||
+        t.id !== d.id ||
+        !challenge ||
+        !canOverride(challenge.error, challenge.url, challenge.fingerprint)
+      )
+        throw Error("Исключение сертификата недоступно");
+      certificateGrants.set(wc.id, {
+        origin: httpsOrigin(challenge.url),
+        fingerprint: challenge.fingerprint,
+      });
+      loadTab(t, challenge.url);
       break;
     }
     case "openShortcut": {
@@ -2358,6 +2939,12 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
         downloadItems.has(x.id),
       );
       publish();
+      break;
+    case "downloadRemove":
+      if (!downloadItems.has(d.id)) {
+        state.downloads = (state.downloads || []).filter((x) => x.id !== d.id);
+        publish();
+      }
       break;
     case "print":
       printPage();

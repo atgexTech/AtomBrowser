@@ -1,0 +1,35 @@
+services:
+  accounts:
+    build: .
+    restart: unless-stopped
+    environment:
+      LISTEN_ADDR: ":8787"
+      DATABASE_URL: "postgres://atom:${POSTGRES_PASSWORD}@database:5432/atom_accounts?sslmode=disable"
+      AUTH_SECRET: "${AUTH_SECRET:?Set AUTH_SECRET to a random 32+ byte secret}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-}"
+    depends_on:
+      database:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8787:8787"
+    healthcheck:
+      test: ["CMD", "/app/atom-auth", "--healthcheck"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+  database:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: atom_accounts
+      POSTGRES_USER: atom
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
+    volumes:
+      - atom_accounts_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U atom -d atom_accounts"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+volumes:
+  atom_accounts_data:

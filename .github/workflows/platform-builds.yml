@@ -1,0 +1,41 @@
+name: Platform builds
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            command: npm run package:win && npm run installer:win
+          - os: ubuntu-latest
+            command: npm run package:linux
+          - os: macos-15
+            command: npm run package:mac
+          - os: macos-15-intel
+            command: npm run package:mac
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          package-manager-cache: false
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - name: Build installer
+        shell: bash
+        run: ${{ matrix.command }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AtomBrowser-${{ runner.os }}-${{ runner.arch }}
+          path: release/installers/*
+          if-no-files-found: error
+          retention-days: 14

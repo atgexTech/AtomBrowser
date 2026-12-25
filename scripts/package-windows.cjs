@@ -53,6 +53,11 @@ async function packageWindows() {
   fs.cpSync(path.join(root, "dist"), path.join(app, "dist"), {
     recursive: true,
   });
+  fs.mkdirSync(path.join(output, "resources", "native"), { recursive: true });
+  fs.copyFileSync(
+    path.join(root, "release", "native", "atom-auth-client.exe"),
+    path.join(output, "resources", "native", "atom-auth-client.exe"),
+  );
   fs.mkdirSync(path.join(app, "node_modules"), { recursive: true });
   fs.cpSync(
     path.join(root, "node_modules", "fflate"),
