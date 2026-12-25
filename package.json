@@ -3,7 +3,10 @@
   "version": "1.0.0",
   "private": true,
   "description": "Atom Browser by Atgex",
-  "author": "Atgex",
+  "author": {
+    "name": "Atgex",
+    "email": "command@atgex.tech"
+  },
   "homepage": "https://atgex.tech",
   "main": "src/main.cjs",
   "scripts": {
