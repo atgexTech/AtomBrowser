@@ -1,0 +1,319 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:atgex:atom:capsule:2",
+  "title": "Atgex Atom Capsule v2",
+  "description": "Allowlisted portable project snapshot. Application validation must also check semantic references, URL policy, and the 10 MiB byte limit.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "schemaVersion",
+    "id",
+    "title",
+    "createdAt",
+    "workspace",
+    "lens"
+  ],
+  "properties": {
+    "format": { "const": "atom-capsule" },
+    "schemaVersion": { "const": 2 },
+    "id": { "$ref": "#/$defs/uuid" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "description": { "type": "string", "maxLength": 5000 },
+    "createdAt": { "$ref": "#/$defs/utcDateTime" },
+    "nextStep": { "type": "string", "maxLength": 2000 },
+    "workspace": { "$ref": "#/$defs/workspace" },
+    "lens": { "$ref": "#/$defs/lens" }
+  },
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+    },
+    "utcDateTime": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "webUrl": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 4096,
+      "pattern": "^[hH][tT][tT][pP][sS]?://"
+    },
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "tabs",
+        "groups",
+        "bookmarks",
+        "shortcuts",
+        "notes",
+        "tasks",
+        "knowledge"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "tabs": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": { "$ref": "#/$defs/tab" }
+        },
+        "groups": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": { "$ref": "#/$defs/group" }
+        },
+        "bookmarks": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": { "$ref": "#/$defs/bookmark" }
+        },
+        "shortcuts": {
+          "type": "array",
+          "maxItems": 40,
+          "items": { "$ref": "#/$defs/shortcut" }
+        },
+        "notes": {
+          "type": "array",
+          "maxItems": 200,
+          "items": { "$ref": "#/$defs/note" }
+        },
+        "tasks": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": { "$ref": "#/$defs/task" }
+        },
+        "knowledge": {
+          "type": "array",
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/knowledgeDocument" }
+        }
+      }
+    },
+    "tab": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "url", "title", "order", "pinned"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "url": { "$ref": "#/$defs/webUrl" },
+        "title": { "type": "string", "maxLength": 500 },
+        "order": { "type": "integer", "minimum": 0, "maximum": 999 },
+        "groupId": { "anyOf": [{ "$ref": "#/$defs/uuid" }, { "type": "null" }] },
+        "pinned": { "type": "boolean" }
+      }
+    },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "order"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "color": { "type": "string", "maxLength": 32 },
+        "order": { "type": "integer", "minimum": 0, "maximum": 999 }
+      }
+    },
+    "bookmark": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "url", "order", "folderPath"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "url": { "$ref": "#/$defs/webUrl" },
+        "order": { "type": "integer", "minimum": 0, "maximum": 9999 },
+        "folderPath": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+        }
+      }
+    },
+    "shortcut": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "url"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "url": { "$ref": "#/$defs/webUrl" }
+      }
+    },
+    "note": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "text"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "title": { "type": "string", "maxLength": 120 },
+        "text": { "type": "string", "maxLength": 200000 },
+        "createdAt": { "$ref": "#/$defs/utcDateTime" },
+        "updatedAt": { "$ref": "#/$defs/utcDateTime" }
+      }
+    },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "text", "done", "order"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "done": { "type": "boolean" },
+        "order": { "type": "integer", "minimum": 0, "maximum": 999 }
+      }
+    },
+    "knowledgeDocument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "text"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "source": { "anyOf": [{ "$ref": "#/$defs/webUrl" }, { "type": "null" }] },
+        "text": { "type": "string", "maxLength": 50000 }
+      }
+    },
+    "lens": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tables", "evidence"],
+      "properties": {
+        "tables": {
+          "type": "array",
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/lensTable" }
+        },
+        "evidence": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": { "$ref": "#/$defs/evidence" }
+        }
+      }
+    },
+    "lensTable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "workspaceId", "name", "columns", "rows"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "workspaceId": { "$ref": "#/$defs/uuid" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": { "$ref": "#/$defs/lensColumn" }
+        },
+        "rows": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": { "$ref": "#/$defs/lensRow" }
+        }
+      }
+    },
+    "lensColumn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "type", "order"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "type": {
+          "enum": ["text", "number", "currency", "date", "url", "boolean"]
+        },
+        "currencyCode": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "order": { "type": "integer", "minimum": 0, "maximum": 49 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "currency" } }, "required": ["type"] },
+          "then": { "required": ["currencyCode"] },
+          "else": { "not": { "required": ["currencyCode"] } }
+        }
+      ]
+    },
+    "lensRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "order", "cells"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "label": { "type": "string", "maxLength": 500 },
+        "order": { "type": "integer", "minimum": 0, "maximum": 999 },
+        "cells": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/uuid" },
+          "patternProperties": {
+            "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$": {
+              "$ref": "#/$defs/lensCell"
+            }
+          },
+          "additionalProperties": false,
+          "maxProperties": 50
+        }
+      }
+    },
+    "lensCell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "provenance", "evidenceIds", "selectedEvidenceId", "comment"],
+      "properties": {
+        "value": {
+          "anyOf": [
+            { "type": "string", "maxLength": 10000 },
+            { "type": "number" },
+            { "type": "boolean" },
+            { "type": "null" }
+          ]
+        },
+        "provenance": { "enum": ["captured", "manual"] },
+        "evidenceIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/uuid" }
+        },
+        "selectedEvidenceId": {
+          "anyOf": [{ "$ref": "#/$defs/uuid" }, { "type": "null" }]
+        },
+        "comment": { "type": "string", "maxLength": 5000 }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "tableId", "rowId", "columnId", "url", "pageTitle", "quote", "capturedAt"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "tableId": { "$ref": "#/$defs/uuid" },
+        "rowId": { "$ref": "#/$defs/uuid" },
+        "columnId": { "$ref": "#/$defs/uuid" },
+        "url": { "$ref": "#/$defs/webUrl" },
+        "pageTitle": { "type": "string", "maxLength": 500 },
+        "quote": { "type": "string", "minLength": 1, "maxLength": 10000 },
+        "capturedAt": { "$ref": "#/$defs/utcDateTime" },
+        "locator": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "prefix": { "type": "string", "maxLength": 200 },
+            "suffix": { "type": "string", "maxLength": 200 },
+            "start": { "type": "integer", "minimum": 0 },
+            "end": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "previousEvidenceId": {
+          "anyOf": [{ "$ref": "#/$defs/uuid" }, { "type": "null" }]
+        }
+      }
+    }
+  }
+}
