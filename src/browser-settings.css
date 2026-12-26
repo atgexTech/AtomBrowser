@@ -301,6 +301,25 @@
   display: grid;
   gap: 10px;
 }
+.updateTrustNotice,
+.aiNetworkNotice {
+  display: grid;
+  gap: 5px;
+  padding: 11px 12px;
+  border: 1px solid color-mix(in srgb, #f3b84b 45%, var(--line));
+  border-radius: var(--corner, 10px);
+  background: color-mix(in srgb, #f3b84b 9%, var(--panel));
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.updateTrustNotice span,
+.aiNetworkNotice {
+  color: var(--muted);
+}
+.aiNetworkNotice {
+  margin: -4px 0 0;
+}
 .updateVersion {
   grid-template-columns: auto 1fr;
   align-items: center;

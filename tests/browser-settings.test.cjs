@@ -9,12 +9,14 @@ const {
 
 test("browser settings validate values and clamp dimensions", () => {
   assert.equal(defaults.sidebarMode, "full");
+  assert.equal(defaults.aiNetworkMode, "local");
   assert.deepEqual(
     browserPatch({
       sidebarMode: "compact",
       sidebarWidth: 999,
       defaultZoom: 0.1,
       doNotTrack: true,
+      aiNetworkMode: "external",
       unknown: true,
     }),
     {
@@ -22,6 +24,7 @@ test("browser settings validate values and clamp dimensions", () => {
       sidebarWidth: 380,
       defaultZoom: 0.5,
       doNotTrack: true,
+      aiNetworkMode: "external",
     },
   );
   assert.equal(webHome("https://example.com"), "https://example.com/");

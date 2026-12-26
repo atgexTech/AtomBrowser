@@ -95,6 +95,8 @@ test("download, persist, recheck and apply only a verified package", async () =>
         launched = args;
       },
     });
+    assert.equal(u.status().auto, false);
+    u.setAuto(true);
     await u.check();
     assert.equal(u.status().state, "ready");
     assert.ok(states.includes("checking") && states.includes("downloading"));
@@ -134,6 +136,37 @@ test("invalid checksum and failed installs never become ready automatically", as
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("legacy updater preferences do not silently enable unsigned auto-install", () => {
+  const dir = fs.mkdtempSync(
+    path.join(os.tmpdir(), "atom-update-policy-test-"),
+  );
+  try {
+    fs.writeFileSync(
+      path.join(dir, "settings.json"),
+      JSON.stringify({ auto: true }),
+    );
+    const u = new GitHubUpdater({
+      repo,
+      current: "1.0.0",
+      dir,
+      canInstall: true,
+    });
+    assert.equal(u.status().auto, false);
+    assert.equal(u.status().channel, "controlled-beta");
+    assert.equal(u.status().publisherSignatureVerified, false);
+    u.setAuto(true);
+    assert.deepEqual(
+      JSON.parse(fs.readFileSync(path.join(dir, "settings.json"))),
+      {
+        policyVersion: 2,
+        auto: true,
+      },
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 test(
   "update helper handoff survives an immediate PowerShell exit",
   { skip: process.platform !== "win32" },
@@ -161,7 +194,8 @@ test(
       const handoff = path.join(dir, "handoff.ps1");
       fs.writeFileSync(
         handoff,
-        params + "[System.IO.File]::WriteAllText($Handshake, 'ready')\nexit 0\n",
+        params +
+          "[System.IO.File]::WriteAllText($Handshake, 'ready')\nexit 0\n",
       );
       await assert.doesNotReject(() =>
         launchHelper({ ...args, helper: handoff }),

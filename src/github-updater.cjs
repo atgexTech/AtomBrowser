@@ -305,7 +305,8 @@ class GitHubUpdater {
     this.pendingFile = path.join(dir, "pending.json");
     this.archive = path.join(dir, "package.zip");
     this.failureFile = path.join(dir, "failure.json");
-    this.auto = readJson(this.configFile, {}).auto !== false;
+    const savedSettings = readJson(this.configFile, {});
+    this.auto = savedSettings.policyVersion === 2 && savedSettings.auto === true;
     this.state = "idle";
     this.message = "";
     this.progress = 0;
@@ -317,6 +318,8 @@ class GitHubUpdater {
       current: this.current,
       auto: this.auto,
       canInstall: this.canInstall,
+      channel: "controlled-beta",
+      publisherSignatureVerified: false,
       state: this.state,
       message: this.message,
       progress: this.progress,
@@ -332,7 +335,7 @@ class GitHubUpdater {
   }
   setAuto(value) {
     this.auto = !!value;
-    writeJson(this.configFile, { auto: this.auto });
+    writeJson(this.configFile, { policyVersion: 2, auto: this.auto });
     this.onChange(this.status());
     if (this.auto && this.canInstall) this.check().catch(() => {});
   }

@@ -68,6 +68,7 @@ const { requestHttp } = require("./http-client.cjs");
 const { importBookmarks, exportBookmarks } = require("./bookmarks.cjs");
 const knowledge = require("./knowledge.cjs");
 const chat = require("./chat-runtime.cjs");
+const { parseAiEndpoint, validateAiUrl, aiFetch } = require("./ai-network.cjs");
 const { seedShortcuts, sanitizeShortcuts } = require("./shortcuts.cjs");
 const { historyCutoff } = require("./history.cjs");
 const {
@@ -630,16 +631,22 @@ async function openExtensionPopup(id) {
 const knowledgeFor = (id = ws().id) =>
   knowledge.knowledgeStore(app.getPath("userData"), id);
 async function embedding(input, model, settings, key, signal) {
-  const res = await fetch(settings.endpoint + "/embeddings", {
-    method: "POST",
-    redirect: "error",
-    signal,
-    headers: {
-      "Content-Type": "application/json",
-      ...(key ? { Authorization: "Bearer " + key } : {}),
+  const res = await aiFetch(
+    fetch,
+    settings.endpoint,
+    settings.aiNetworkMode || "local",
+    "/embeddings",
+    {
+      method: "POST",
+      redirect: "error",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(key ? { Authorization: "Bearer " + key } : {}),
+      },
+      body: JSON.stringify({ model, input }),
     },
-    body: JSON.stringify({ model, input }),
-  });
+  );
   if (!res.ok) throw Error("Провайдер embeddings вернул HTTP " + res.status);
   const data = await res.json();
   const vectors = (data.data || [])
@@ -2630,10 +2637,34 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
     case "updateAuto":
       if (!updater || typeof d.enabled !== "boolean")
         throw Error("Некорректная настройка");
+      if (d.enabled) {
+        const answer = await dialog.showMessageBox(win, {
+          type: "warning",
+          buttons: ["Оставить выключенной", "Включить автоустановку"],
+          defaultId: 0,
+          cancelId: 0,
+          message: "Подпись издателя пока не проверяется",
+          detail:
+            "Канал помечен как контролируемая бета. SHA-256 проверяет целостность загруженного архива, но не подтверждает, кто опубликовал релиз. Автоустановка будет применяться только к пакетам из официального репозитория Atgex на GitHub.",
+        });
+        if (answer.response !== 1) return false;
+      }
       updater.setAuto(d.enabled);
       break;
     case "updateInstall":
       if (!updater) throw Error("Обновления недоступны");
+      {
+        const answer = await dialog.showMessageBox(win, {
+          type: "warning",
+          buttons: ["Отмена", "Установить обновление"],
+          defaultId: 0,
+          cancelId: 0,
+          message: "Установить релиз контролируемой беты?",
+          detail:
+            "Пакет получен из официального репозитория Atgex через HTTPS и проверен по SHA-256. Криптографическая подпись издателя пока отсутствует, поэтому SHA-256 не подтверждает подлинность источника.",
+        });
+        if (answer.response !== 1) return false;
+      }
       await updater.applyPending();
       save();
       setTimeout(() => app.quit(), 150);
@@ -3978,22 +4009,28 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
       if (d.searchEngine && !Object.hasOwn(engines, d.searchEngine))
         throw Error("Неизвестный поисковик");
       const patch = browserPatch(d);
+      const nextAiNetworkMode =
+        patch.aiNetworkMode || state.settings.aiNetworkMode || "local";
+      const nextAiEndpoint = d.endpoint || state.settings.endpoint;
+      if (d.endpoint || patch.aiNetworkMode)
+        validateAiUrl(parseAiEndpoint(nextAiEndpoint), nextAiNetworkMode);
+      if (
+        nextAiNetworkMode === "external" &&
+        state.settings.aiNetworkMode !== "external"
+      ) {
+        const answer = await dialog.showMessageBox(win, {
+          type: "warning",
+          buttons: ["Отмена", "Разрешить внешний AI"],
+          defaultId: 0,
+          cancelId: 0,
+          message: "Разрешить передачу данных внешнему AI-провайдеру?",
+          detail:
+            "Сообщения, выбранный контекст страниц и запросы к базе знаний будут отправляться через HTTPS на настроенный адрес провайдера. API-ключ также будет передан этому endpoint. Продолжайте только если доверяете провайдеру.",
+        });
+        if (answer.response !== 1) throw Error("Внешний AI не включён");
+      }
       if (d.endpoint) {
-        const u = new URL(d.endpoint);
-        if (
-          u.username ||
-          u.password ||
-          u.search ||
-          u.hash ||
-          (u.protocol !== "https:" &&
-            !(
-              u.protocol === "http:" &&
-              ["localhost", "127.0.0.1"].includes(u.hostname)
-            ))
-        )
-          throw Error(
-            "Нужен HTTPS или локальный HTTP без учётных данных и параметров",
-          );
+        const u = parseAiEndpoint(d.endpoint);
         const endpoint = u.href.replace(/\/$/, "");
         if (endpoint !== state.settings.endpoint && typeof d.key !== "string")
           apiKey = "";
@@ -4402,8 +4439,11 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
       const owner = ws();
       agentController = new AbortController();
       try {
-        const response = await fetch(
-          state.settings.endpoint + "/chat/completions",
+        const response = await aiFetch(
+          fetch,
+          state.settings.endpoint,
+          state.settings.aiNetworkMode || "local",
+          "/chat/completions",
           {
             method: "POST",
             headers: {
@@ -4572,26 +4612,32 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
         );
         const model =
           state.settings.aiModeModels?.[mode] || state.settings.model;
-        const res = await fetch(state.settings.endpoint + "/chat/completions", {
-          method: "POST",
-          redirect: "error",
-          headers: {
-            "Content-Type": "application/json",
-            ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}),
+        const res = await aiFetch(
+          fetch,
+          state.settings.endpoint,
+          state.settings.aiNetworkMode || "local",
+          "/chat/completions",
+          {
+            method: "POST",
+            redirect: "error",
+            headers: {
+              "Content-Type": "application/json",
+              ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}),
+            },
+            body: JSON.stringify({
+              model,
+              messages,
+              stream: true,
+              ...(Number.isFinite(state.settings.aiTemperature)
+                ? { temperature: state.settings.aiTemperature }
+                : {}),
+            }),
+            signal: AbortSignal.any([
+              controller.signal,
+              AbortSignal.timeout(180000),
+            ]),
           },
-          body: JSON.stringify({
-            model,
-            messages,
-            stream: true,
-            ...(Number.isFinite(state.settings.aiTemperature)
-              ? { temperature: state.settings.aiTemperature }
-              : {}),
-          }),
-          signal: AbortSignal.any([
-            controller.signal,
-            AbortSignal.timeout(180000),
-          ]),
-        });
+        );
         if (!res.ok) throw Error("API: " + res.status);
         answer = await chat.readChatResponse(res, (text) => {
           answer = text;

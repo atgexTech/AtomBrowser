@@ -20,6 +20,7 @@ const defaults = Object.freeze({
   cornerRadius: 10,
   fontScale: 1,
   aiMode: "quick",
+  aiNetworkMode: "local",
   aiTemperature: null,
   aiModeModels: {},
 });
@@ -76,6 +77,8 @@ function browserPatch(input) {
       Math.round(Math.max(0.9, Math.min(1.3, input.fontScale)) * 10) / 10;
   if (["quick", "research", "code"].includes(input.aiMode))
     out.aiMode = input.aiMode;
+  if (["local", "external"].includes(input.aiNetworkMode))
+    out.aiNetworkMode = input.aiNetworkMode;
   if (
     input.aiTemperature === null ||
     (Number.isFinite(input.aiTemperature) &&
@@ -145,4 +148,10 @@ function networkDecision(details, settings) {
   }
   return {};
 }
-module.exports = { defaults, browserPatch, webHome, networkDecision, localHost };
+module.exports = {
+  defaults,
+  browserPatch,
+  webHome,
+  networkDecision,
+  localHost,
+};

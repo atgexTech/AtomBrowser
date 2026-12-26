@@ -3066,9 +3066,16 @@ function WeeklyPlan({ tasks, save }) {
 function SettingsForm({ s, act }) {
   const [endpoint, E] = useState(s.settings.endpoint),
     [model, M] = useState(s.settings.model),
+    [networkMode, NM] = useState(s.settings.aiNetworkMode || "local"),
     [key, K] = useState(""),
     [models, V] = useState(s.settings.aiModeModels || {}),
     [temperature, T] = useState(s.settings.aiTemperature ?? "");
+  let endpointIsLocal = false;
+  try {
+    endpointIsLocal = ["localhost", "127.0.0.1", "[::1]"].includes(
+      new URL(endpoint).hostname.toLowerCase(),
+    );
+  } catch {}
   return (
     <div className="settings">
       <label>
@@ -3102,6 +3109,20 @@ function SettingsForm({ s, act }) {
         />{" "}
         Разрешить передачу страницы AI
       </label>
+      <label>
+        Режим сети AI
+        <select value={networkMode} onChange={(e) => NM(e.target.value)}>
+          <option value="local">Только локальный AI</option>
+          <option value="external">Разрешить внешний AI</option>
+        </select>
+      </label>
+      <p className="aiNetworkNotice">
+        {networkMode === "local"
+          ? endpointIsLocal
+            ? "Локальный режим отправляет запросы только на localhost, 127.0.0.1 или ::1. Внешние адреса и перенаправления блокируются."
+            : "Текущий endpoint внешний и заблокирован локальным режимом. Укажите адрес локального сервера или включите внешний AI с отдельным подтверждением."
+          : "Внешний режим отправляет сообщения, выбранный контекст страниц и данные базы знаний на указанный HTTPS endpoint. При включении появится отдельное подтверждение."}
+      </p>
       <label>
         Адрес API
         <input value={endpoint} onChange={(e) => E(e.target.value)} />
@@ -3151,12 +3172,17 @@ function SettingsForm({ s, act }) {
         onClick={async () => {
           const result = await act("settings", {
             endpoint,
+            aiNetworkMode: networkMode,
             model,
             aiModeModels: models,
             aiTemperature: temperature === "" ? null : Number(temperature),
             ...(key ? { key } : {}),
           });
           if (result) K("");
+          else {
+            NM(s.settings.aiNetworkMode || "local");
+            E(s.settings.endpoint);
+          }
         }}
       >
         Сохранить

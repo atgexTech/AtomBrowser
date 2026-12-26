@@ -71,7 +71,7 @@ function initial() {
       ...defaults,
       theme: "dark",
       searchEngine: "google",
-      endpoint: "https://api.openai.com/v1",
+      endpoint: "http://127.0.0.1:1234/v1",
       model: "gpt-4o",
       context: false,
     },
