@@ -117,6 +117,15 @@ function App() {
   const [importPreview, setImportPreview] = useState(null);
   const [importSelected, setImportSelected] = useState({});
   const [importName, setImportName] = useState("");
+  const [capsules, setCapsules] = useState([]);
+  const [capsulePreview, setCapsulePreview] = useState(null);
+  const [capsuleSelected, setCapsuleSelected] = useState({});
+  const [capsuleTitle, setCapsuleTitle] = useState("");
+  const [capsuleDescription, setCapsuleDescription] = useState("");
+  const [capsuleNextStep, setCapsuleNextStep] = useState("");
+  const [capsuleName, setCapsuleName] = useState("");
+  const [capsuleTarget, setCapsuleTarget] = useState(null);
+  const [capsuleEdit, setCapsuleEdit] = useState(null);
   const [storeBusy, setStoreBusy] = useState(false);
   const [liveUpdate, setLiveUpdate] = useState(null);
   const [shortcutsExpanded, setShortcutsExpanded] = useState(true);
@@ -213,6 +222,36 @@ function App() {
     setImportPreview(null);
     setImportSelected({});
     M("");
+  }
+  async function openCapsules() {
+    const list = await act("capsulesList");
+    if (Array.isArray(list)) setCapsules(list);
+    M("Capsules");
+  }
+  async function startCapsuleSave() {
+    const preview = await act("capsulePreview");
+    if (!preview) return;
+    setCapsulePreview(preview);
+    setCapsuleTitle(preview.defaultName || "Новый снимок");
+    setCapsuleDescription("");
+    setCapsuleNextStep("");
+    setCapsuleSelected(
+      Object.fromEntries(
+        preview.items.map((item) => [item.id, !!item.defaultSelected]),
+      ),
+    );
+    M("Сохранить Capsule");
+  }
+  function closeCapsulePreview() {
+    if (capsulePreview)
+      api.send("capsuleCancel", { id: capsulePreview.id }).catch(() => {});
+    setCapsulePreview(null);
+    setCapsuleSelected({});
+    M("");
+  }
+  async function refreshCapsules() {
+    const list = await act("capsulesList");
+    if (Array.isArray(list)) setCapsules(list);
   }
   useEffect(() => {
     api.send("get").then(S);
@@ -1593,14 +1632,23 @@ function App() {
                   ? "extensionDialog"
                   : modal === "Предпросмотр импорта"
                     ? "switchImportDialog"
-                    : [
-                          "Настройки",
-                          "Настройки приватности",
-                          "Настройки разрешений",
-                          "Обновления",
-                        ].includes(modal)
-                      ? "settingsDialog"
-                      : "")
+                    : modal === "Сохранить Capsule"
+                      ? "switchImportDialog capsuleDialog"
+                      : [
+                            "Capsules",
+                            "Восстановить Capsule",
+                            "Изменить Capsule",
+                            "Удалить Capsule",
+                          ].includes(modal)
+                        ? "capsuleDialog"
+                        : [
+                              "Настройки",
+                              "Настройки приватности",
+                              "Настройки разрешений",
+                              "Обновления",
+                            ].includes(modal)
+                          ? "settingsDialog"
+                          : "")
             }
           >
             <div className="dialoghead">
@@ -1608,6 +1656,7 @@ function App() {
               <button
                 onClick={() => {
                   if (modal === "Предпросмотр импорта") closeSwitchImport();
+                  else if (modal === "Сохранить Capsule") closeCapsulePreview();
                   else M("");
                   J("");
                 }}
@@ -1899,6 +1948,9 @@ function App() {
             )}
             {modal === "Рабочие пространства" && (
               <>
+                <button onClick={openCapsules}>
+                  Capsule этого пространства
+                </button>
                 <button onClick={() => M("Редактировать пространство")}>
                   Настроить текущее пространство
                 </button>
@@ -1907,6 +1959,287 @@ function App() {
                 </button>
                 <button onClick={startSwitchImport}>
                   Импортировать данные или пространство
+                </button>
+              </>
+            )}
+            {modal === "Capsules" && (
+              <div className="capsuleList">
+                <p>Локальные снимки текущего пространства.</p>
+                <button onClick={startCapsuleSave}>Сохранить Capsule</button>
+                {capsules.length ? (
+                  capsules.map((capsule) => (
+                    <article className="capsuleCard" key={capsule.id}>
+                      {capsule.error ? (
+                        <>
+                          <strong>Capsule повреждена</strong>
+                          <small>
+                            Файл не прошёл проверку и не будет восстановлен.
+                          </small>
+                          <button
+                            onClick={async () => {
+                              if (
+                                await act("capsuleDelete", { id: capsule.id })
+                              )
+                                await refreshCapsules();
+                            }}
+                          >
+                            Удалить повреждённый файл
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <strong>{capsule.title}</strong>
+                          <small>
+                            {new Date(capsule.createdAt).toLocaleString()} ·{" "}
+                            {capsule.counts.tabs} вкладок ·{" "}
+                            {capsule.counts.bookmarks} закладок ·{" "}
+                            {capsule.counts.notes} заметок ·{" "}
+                            {capsule.counts.tasks} задач
+                            {capsule.counts.knowledge
+                              ? ` · ${capsule.counts.knowledge} документов`
+                              : ""}
+                          </small>
+                          {capsule.description && <p>{capsule.description}</p>}
+                          <div className="capsuleActions">
+                            <button
+                              onClick={() => {
+                                setCapsuleTarget(capsule);
+                                setCapsuleName(
+                                  (
+                                    capsule.workspaceName || capsule.title
+                                  ).slice(0, 40),
+                                );
+                                M("Восстановить Capsule");
+                              }}
+                            >
+                              Открыть в новом пространстве
+                            </button>
+                            <button
+                              onClick={() => {
+                                setCapsuleEdit(capsule);
+                                M("Изменить Capsule");
+                              }}
+                            >
+                              Переименовать
+                            </button>
+                            <button
+                              onClick={() => {
+                                setCapsuleTarget(capsule);
+                                M("Удалить Capsule");
+                              }}
+                            >
+                              Удалить
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </article>
+                  ))
+                ) : (
+                  <p>
+                    Снимков пока нет. Сохраните первый, чтобы вернуться к
+                    проекту позже.
+                  </p>
+                )}
+              </div>
+            )}
+            {modal === "Сохранить Capsule" && capsulePreview && (
+              <div className="switchImportPreview">
+                <p>
+                  Проверьте состав снимка. Приватные вкладки, cookies, пароли,
+                  история и ключи AI в Capsule не попадают.
+                </p>
+                <label>
+                  Название
+                  <input
+                    value={capsuleTitle}
+                    maxLength={120}
+                    onChange={(event) => setCapsuleTitle(event.target.value)}
+                  />
+                </label>
+                <label>
+                  Краткое описание
+                  <textarea
+                    value={capsuleDescription}
+                    maxLength={5000}
+                    onChange={(event) =>
+                      setCapsuleDescription(event.target.value)
+                    }
+                  />
+                </label>
+                <label>
+                  Цель или следующий шаг
+                  <input
+                    value={capsuleNextStep}
+                    maxLength={2000}
+                    onChange={(event) => setCapsuleNextStep(event.target.value)}
+                  />
+                </label>
+                <div className="list switchImportItems">
+                  {capsulePreview.items.map((item) => (
+                    <label className="switchImportItem" key={item.id}>
+                      <input
+                        type="checkbox"
+                        checked={!!capsuleSelected[item.id]}
+                        disabled={item.overLimit}
+                        onChange={(event) =>
+                          setCapsuleSelected((previous) => ({
+                            ...previous,
+                            [item.id]: event.target.checked,
+                          }))
+                        }
+                      />
+                      <span>
+                        <strong>
+                          {item.label}:{" "}
+                          {item.title || item.url || "Без названия"}
+                        </strong>
+                        <small>
+                          {item.url}
+                          {item.overLimit ? " · превышен лимит Capsule" : ""}
+                        </small>
+                      </span>
+                    </label>
+                  ))}
+                  {!capsulePreview.items.length && (
+                    <p>В этом пространстве нет данных для снимка.</p>
+                  )}
+                </div>
+                {capsulePreview.exclusions.length > 0 && (
+                  <details className="switchImportExclusions">
+                    <summary>
+                      Исключено: {capsulePreview.exclusions.length}
+                    </summary>
+                    {capsulePreview.exclusions.map((item, index) => (
+                      <p key={index}>{item.reason}</p>
+                    ))}
+                  </details>
+                )}
+                <div className="switchImportActions">
+                  <button onClick={closeCapsulePreview}>Отмена</button>
+                  <button
+                    disabled={
+                      !capsuleTitle.trim() ||
+                      !capsulePreview.items.some(
+                        (item) => capsuleSelected[item.id],
+                      )
+                    }
+                    onClick={async () => {
+                      const result = await act("capsuleSave", {
+                        id: capsulePreview.id,
+                        hash: capsulePreview.hash,
+                        selectedIds: capsulePreview.items
+                          .filter((item) => capsuleSelected[item.id])
+                          .map((item) => item.id),
+                        title: capsuleTitle,
+                        description: capsuleDescription,
+                        nextStep: capsuleNextStep,
+                      });
+                      if (result?.ok) {
+                        setCapsulePreview(null);
+                        setCapsuleSelected({});
+                        await refreshCapsules();
+                        M("Capsules");
+                      }
+                    }}
+                  >
+                    Сохранить снимок
+                  </button>
+                </div>
+              </div>
+            )}
+            {modal === "Восстановить Capsule" && capsuleTarget && (
+              <form
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  const result = await act("capsuleRestore", {
+                    id: capsuleTarget.id,
+                    name: capsuleName,
+                  });
+                  if (result?.ok) {
+                    setCapsuleTarget(null);
+                    M("");
+                  }
+                }}
+              >
+                <p>
+                  Будет создано новое изолированное пространство. Сайты
+                  останутся отложенными до нажатия на вкладку.
+                </p>
+                <label>
+                  Название нового пространства
+                  <input
+                    required
+                    maxLength={40}
+                    value={capsuleName}
+                    onChange={(event) => setCapsuleName(event.target.value)}
+                  />
+                </label>
+                <button>Восстановить</button>
+              </form>
+            )}
+            {modal === "Изменить Capsule" && capsuleEdit && (
+              <form
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  const form = new FormData(event.currentTarget);
+                  const result = await act("capsuleRename", {
+                    id: capsuleEdit.id,
+                    title: form.get("title"),
+                    description: form.get("description"),
+                    nextStep: form.get("nextStep"),
+                  });
+                  if (result) {
+                    await refreshCapsules();
+                    setCapsuleEdit(null);
+                    M("Capsules");
+                  }
+                }}
+              >
+                <label>
+                  Название
+                  <input
+                    name="title"
+                    required
+                    maxLength={120}
+                    defaultValue={capsuleEdit.title}
+                  />
+                </label>
+                <label>
+                  Описание
+                  <textarea
+                    name="description"
+                    maxLength={5000}
+                    defaultValue={capsuleEdit.description}
+                  />
+                </label>
+                <label>
+                  Следующий шаг
+                  <input
+                    name="nextStep"
+                    maxLength={2000}
+                    defaultValue={capsuleEdit.nextStep}
+                  />
+                </label>
+                <button>Сохранить изменения</button>
+              </form>
+            )}
+            {modal === "Удалить Capsule" && capsuleTarget && (
+              <>
+                <p>
+                  Удалить файл снимка «{capsuleTarget.title}»? Исходное рабочее
+                  пространство останется без изменений.
+                </p>
+                <button
+                  onClick={async () => {
+                    if (await act("capsuleDelete", { id: capsuleTarget.id })) {
+                      setCapsuleTarget(null);
+                      await refreshCapsules();
+                      M("Capsules");
+                    }
+                  }}
+                >
+                  Удалить снимок
                 </button>
               </>
             )}

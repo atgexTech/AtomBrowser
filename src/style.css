@@ -680,6 +680,34 @@ footer {
 .switchImportDialog {
   width: min(920px, 94vw);
 }
+.capsuleDialog {
+  width: min(820px, 94vw);
+}
+.capsuleList {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.capsuleCard {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
+}
+.capsuleCard > small {
+  color: var(--muted);
+}
+.capsuleCard > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.capsuleActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
 .switchImportPreview {
   display: grid;
   gap: 10px;

@@ -546,7 +546,12 @@ function adaptWorkspaceV1(data, { now = new Date() } = {}) {
         order: candidateBookmarks.length,
         titleLength:
           typeof item?.title === "string" ? item.title.trim().length : 0,
-        folderPath: [],
+        folderPath: Array.isArray(item?.folderPath)
+          ? item.folderPath
+              .filter((folder) => typeof folder === "string" && folder.trim())
+              .slice(0, 20)
+              .map((folder) => folder.trim().slice(0, 120))
+          : [],
       };
       candidateBookmarks.push(candidate);
       const {
@@ -872,6 +877,27 @@ class CapsuleStore {
       fail("LIMIT_EXCEEDED", "Capsule больше 10 MiB");
     atomicWrite(this.fileFor(capsule.id), bytes);
     return capsule;
+  }
+
+  updateMetadata(id, patch) {
+    const capsule = this.get(id);
+    if (!capsule) return null;
+    if (patch && Object.hasOwn(patch, "title")) {
+      if (typeof patch.title !== "string")
+        fail("INVALID_INPUT", "Название Capsule имеет неверный формат");
+      capsule.title = patch.title;
+    }
+    if (patch && Object.hasOwn(patch, "description")) {
+      if (typeof patch.description !== "string")
+        fail("INVALID_INPUT", "Описание Capsule имеет неверный формат");
+      capsule.description = patch.description;
+    }
+    if (patch && Object.hasOwn(patch, "nextStep")) {
+      if (typeof patch.nextStep !== "string")
+        fail("INVALID_INPUT", "Следующий шаг Capsule имеет неверный формат");
+      capsule.nextStep = patch.nextStep;
+    }
+    return this.write(capsule);
   }
 
   remove(id) {

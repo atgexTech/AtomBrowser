@@ -320,12 +320,21 @@ test("Capsule store commits atomically, rejects invalid writes, and lists corrup
     const updated = { ...capsule, title: "Поставщики" };
     store.write(updated);
     assert.deepEqual(store.get(capsule.id), updated);
+    store.updateMetadata(capsule.id, {
+      title: "Поставщики · обзор",
+      description: "Выбранные данные",
+      nextStep: "Проверить условия",
+    });
+    const renamed = store.get(capsule.id);
+    assert.equal(renamed.title, "Поставщики · обзор");
+    assert.equal(renamed.description, "Выбранные данные");
+    assert.equal(renamed.workspace.id, capsule.workspace.id);
 
     assert.throws(
       () => store.write({ ...capsule, unknown: true }),
       CapsuleFormatError,
     );
-    assert.deepEqual(store.get(capsule.id), updated);
+    assert.deepEqual(store.get(capsule.id), renamed);
 
     const corruptId = randomUUID();
     fs.writeFileSync(store.fileFor(corruptId), "{bad json");

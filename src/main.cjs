@@ -17,6 +17,11 @@ const { spawn } = require("node:child_process");
 const { createHash, randomUUID } = require("node:crypto");
 const { readImportFile, buildSelectedCapsule } = require("./switch-import.cjs");
 const { CapsuleStore } = require("./capsule-format.cjs");
+const {
+  createSnapshotPreview,
+  buildSnapshot,
+  restoreSnapshot,
+} = require("./capsule-workflows.cjs");
 if (process.env.ATOM_SMOKE) {
   app.disableHardwareAcceleration();
   const dir = path.join(process.cwd(), ".smoke-data");
@@ -105,6 +110,15 @@ const certificateTabs = new WeakMap();
 const certificateGrants = new Map();
 const certificateChallenges = new Map();
 const switchImportPreviews = new Map();
+const capsulePreviews = new Map();
+function capsuleBelongsTo(owner, capsule) {
+  if (!owner || !capsule) return false;
+  return (
+    owner.capsuleId === capsule.id ||
+    owner.capsules?.includes(capsule.id) ||
+    (!Array.isArray(owner.capsules) && capsule.workspace.id === owner.id)
+  );
+}
 app.on(
   "certificate-error",
   (event, wc, url, error, certificate, callback, isMainFrame) => {
@@ -2039,10 +2053,110 @@ async function init() {
               tls.close();
             }
           }
+          await win.webContents.executeJavaScript(
+            "document.querySelector('.sidebarHeading .workspace')?.click()",
+          );
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          const capsuleEntryVisible = await win.webContents
+            .executeJavaScript(`({
+            found: [...document.querySelectorAll('.dialog button')].some(button =>
+              button.textContent.includes('Capsule этого пространства')
+            ),
+            workspaceButton: !!document.querySelector('.sidebarHeading .workspace'),
+            dialog: document.querySelector('.dialog')?.textContent || ''
+          })`);
+          if (!capsuleEntryVisible.found)
+            throw Error(
+              "Capsule entry point is not visible in workspace menu: " +
+                JSON.stringify(capsuleEntryVisible),
+            );
+          await win.webContents.executeJavaScript(
+            "document.querySelector('.dialoghead button')?.click()",
+          );
+          const capsuleOwner = ws();
+          const capsuleOwnerId = capsuleOwner.id;
+          const oldCapsuleTabs = capsuleOwner.tabs;
+          const oldCapsuleNotes = capsuleOwner.notes;
+          const oldCapsuleRefs = capsuleOwner.capsules;
+          let smokeCapsuleId = null;
+          let smokeRestoredId = null;
+          const sendSmokeAction = (action, data = {}) =>
+            win.webContents.executeJavaScript(
+              "window.atom.send(" +
+                JSON.stringify(action) +
+                "," +
+                JSON.stringify(data) +
+                ")",
+            );
+          try {
+            const capsuleTab = tab("https://example.com/capsule-smoke");
+            capsuleTab.title = "Capsule smoke source";
+            capsuleTab.group = "Fixture";
+            capsuleTab.pinned = true;
+            capsuleOwner.tabs = [...capsuleOwner.tabs, capsuleTab];
+            capsuleOwner.notes = "Capsule smoke note";
+            const preview = await sendSmokeAction("capsulePreview");
+            const selectedIds = preview.items
+              .filter((item) => item.defaultSelected)
+              .map((item) => item.id);
+            const savedCapsule = await sendSmokeAction("capsuleSave", {
+              id: preview.id,
+              hash: preview.hash,
+              selectedIds,
+              title: "Smoke Capsule",
+              description: "Local workflow check",
+              nextStep: "Restore it",
+            });
+            if (!savedCapsule?.ok) throw Error("Capsule save failed");
+            smokeCapsuleId = savedCapsule.id;
+            const listed = await sendSmokeAction("capsulesList");
+            if (!listed.some((item) => item.id === smokeCapsuleId))
+              throw Error("Saved Capsule was not listed");
+            const restored = await sendSmokeAction("capsuleRestore", {
+              id: smokeCapsuleId,
+              name: "Smoke restored",
+            });
+            if (!restored?.ok) throw Error("Capsule restore failed");
+            smokeRestoredId = restored.workspaceId;
+            const restoredWorkspace = state.workspaces.find(
+              (workspace) => workspace.id === smokeRestoredId,
+            );
+            if (
+              !restoredWorkspace?.tabs.some(
+                (savedTab) =>
+                  savedTab.url === "https://example.com/capsule-smoke" &&
+                  savedTab.deferred &&
+                  savedTab.group === "Fixture" &&
+                  savedTab.pinned,
+              ) ||
+              restoredWorkspace.notes !== "Capsule smoke note"
+            )
+              throw Error("Capsule restore did not preserve data safely");
+            await sendSmokeAction("capsuleDelete", { id: smokeCapsuleId });
+            state.current = capsuleOwnerId;
+            await sendSmokeAction("capsuleDelete", { id: smokeCapsuleId });
+          } finally {
+            state.current = capsuleOwnerId;
+            capsuleOwner.tabs = oldCapsuleTabs;
+            capsuleOwner.notes = oldCapsuleNotes;
+            if (oldCapsuleRefs === undefined) delete capsuleOwner.capsules;
+            else capsuleOwner.capsules = oldCapsuleRefs;
+            if (smokeRestoredId) {
+              const restoredWorkspace = state.workspaces.find(
+                (workspace) => workspace.id === smokeRestoredId,
+              );
+              if (restoredWorkspace) knowledgeFor(smokeRestoredId).remove();
+              state.workspaces = state.workspaces.filter(
+                (workspace) => workspace.id !== smokeRestoredId,
+              );
+            }
+            if (smokeCapsuleId)
+              new CapsuleStore(app.getPath("userData")).remove(smokeCapsuleId);
+          }
           publish();
           server.close();
-          console.log("ATOM_SMOKE_UI_NAVIGATION_PRIVACY_AI", ok);
-          smokeResult({ status: "passed" });
+          console.log("ATOM_SMOKE_UI_NAVIGATION_PRIVACY_AI_CAPSULE", ok);
+          smokeResult({ status: "passed", capsule: "passed" });
           app.exit(0);
         } catch (e) {
           console.error(e);
@@ -2526,6 +2640,169 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
       ws().bookmarks = (ws().bookmarks || []).filter((x) => x.url !== d.url);
       publish();
       break;
+    case "capsulePreview": {
+      const owner = ws();
+      const preview = createSnapshotPreview(
+        owner,
+        knowledgeFor(owner.id).read(),
+      );
+      const id = randomUUID();
+      const hash = createHash("sha256")
+        .update(JSON.stringify(preview), "utf8")
+        .digest("hex");
+      const now = Date.now();
+      for (const [previewId, entry] of capsulePreviews)
+        if (now - entry.createdAt > 10 * 60 * 1000)
+          capsulePreviews.delete(previewId);
+      while (capsulePreviews.size >= 10)
+        capsulePreviews.delete(capsulePreviews.keys().next().value);
+      capsulePreviews.set(id, {
+        preview,
+        hash,
+        ownerId: owner.id,
+        createdAt: now,
+      });
+      return {
+        id,
+        hash,
+        defaultName: preview.defaultName,
+        items: preview.items,
+        exclusions: preview.exclusions,
+      };
+    }
+    case "capsuleCancel":
+      if (typeof d.id === "string") capsulePreviews.delete(d.id);
+      return true;
+    case "capsuleSave": {
+      const entry = capsulePreviews.get(d.id);
+      if (
+        !entry ||
+        Date.now() - entry.createdAt > 10 * 60 * 1000 ||
+        entry.ownerId !== ws().id ||
+        !state.workspaces.some((workspace) => workspace.id === entry.ownerId) ||
+        d.hash !== entry.hash
+      ) {
+        capsulePreviews.delete(d.id);
+        throw Error("Предпросмотр снимка устарел. Откройте его ещё раз.");
+      }
+      const capsule = buildSnapshot(entry.preview, d.selectedIds, {
+        title: d.title,
+        description: d.description,
+        nextStep: d.nextStep,
+      });
+      new CapsuleStore(app.getPath("userData")).write(capsule);
+      const owner = ws();
+      owner.capsules = [...new Set([...(owner.capsules || []), capsule.id])];
+      capsulePreviews.delete(d.id);
+      publish();
+      return {
+        ok: true,
+        id: capsule.id,
+        title: capsule.title,
+        createdAt: capsule.createdAt,
+      };
+    }
+    case "capsulesList": {
+      const owner = ws();
+      return new CapsuleStore(app.getPath("userData"))
+        .list()
+        .filter(
+          (entry) =>
+            owner.capsules?.includes(entry.id || entry.capsule?.id) ||
+            owner.capsuleId === (entry.id || entry.capsule?.id) ||
+            (!Array.isArray(owner.capsules) &&
+              entry.capsule?.workspace.id === owner.id),
+        )
+        .map(({ capsule, id, error }) => {
+          if (!capsule)
+            return { id, error: "Capsule повреждена или не поддерживается" };
+          return {
+            id: capsule.id,
+            title: capsule.title,
+            workspaceName: capsule.workspace.name,
+            description: capsule.description || "",
+            nextStep: capsule.nextStep || "",
+            createdAt: capsule.createdAt,
+            counts: {
+              tabs: capsule.workspace.tabs.length,
+              bookmarks: capsule.workspace.bookmarks.length,
+              shortcuts: capsule.workspace.shortcuts.length,
+              notes: capsule.workspace.notes.length,
+              tasks: capsule.workspace.tasks.length,
+              knowledge: capsule.workspace.knowledge.length,
+              lensTables: capsule.lens.tables.length,
+            },
+          };
+        });
+    }
+    case "capsuleRename": {
+      const owner = ws();
+      const store = new CapsuleStore(app.getPath("userData"));
+      const capsule = store.get(d.id);
+      if (!capsuleBelongsTo(owner, capsule))
+        throw Error("Capsule не принадлежит текущему пространству");
+      store.updateMetadata(d.id, {
+        title: String(d.title || "").trim(),
+        description: typeof d.description === "string" ? d.description : "",
+        nextStep: typeof d.nextStep === "string" ? d.nextStep : "",
+      });
+      return true;
+    }
+    case "capsuleDelete": {
+      const owner = ws();
+      const store = new CapsuleStore(app.getPath("userData"));
+      const ownerReference =
+        owner.capsuleId === d.id || owner.capsules?.includes(d.id);
+      let capsule = null;
+      try {
+        capsule = store.get(d.id);
+      } catch (error) {
+        if (!ownerReference) throw error;
+      }
+      if (
+        !ownerReference &&
+        (!capsule ||
+          (Array.isArray(owner.capsules) && owner.capsuleId !== d.id) ||
+          (!Array.isArray(owner.capsules) && capsule.workspace.id !== owner.id))
+      )
+        throw Error("Capsule не принадлежит текущему пространству");
+      if (owner.capsuleId === d.id) delete owner.capsuleId;
+      owner.capsules = (owner.capsules || []).filter((id) => id !== d.id);
+      const referencedElsewhere = state.workspaces.some(
+        (workspace) =>
+          workspace !== owner &&
+          (workspace.capsuleId === d.id || workspace.capsules?.includes(d.id)),
+      );
+      if (!referencedElsewhere) store.remove(d.id);
+      publish();
+      return true;
+    }
+    case "capsuleRestore": {
+      const owner = ws();
+      const store = new CapsuleStore(app.getPath("userData"));
+      const capsule = store.get(d.id);
+      if (!capsuleBelongsTo(owner, capsule))
+        throw Error("Capsule не принадлежит текущему пространству");
+      const restored = restoreSnapshot(capsule, d.name, { tabFactory: tab });
+      const documents = [];
+      for (const item of capsule.workspace.knowledge)
+        knowledge.addDocument(
+          documents,
+          item.name,
+          item.text,
+          item.source || "",
+        );
+      if (documents.length) knowledgeFor(restored.id).write(documents);
+      const previous = ws();
+      for (const viewId of [...views.keys()]) removeView(viewId);
+      if (previous !== restored) unloadWorkspaceExtensions(previous);
+      state.workspaces.push(restored);
+      state.current = restored.id;
+      logs = [];
+      ensure(active());
+      publish();
+      return { ok: true, workspaceId: restored.id, name: restored.name };
+    }
     case "bookmarkImport":
     case "importWorkspace":
     case "switchImportPreview":
@@ -3151,10 +3428,13 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
       }
       break;
     }
-    case "note":
-      ws().notes = String(d.text).slice(0, 200000);
+    case "note": {
+      const owner = ws();
+      owner.notes = String(d.text).slice(0, 200000);
+      delete owner.importedNotes;
       publish();
       break;
+    }
     case "tasks": {
       if (!Array.isArray(d.tasks)) break;
       if (d.tasks.length > 1000) throw Error("Список задач больше лимита 1000");
@@ -3450,6 +3730,7 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
             0,
             200000,
           );
+          delete owner.importedNotes;
           step.result = "Заметка сохранена";
         }
         if (step.tool === "format_json")
