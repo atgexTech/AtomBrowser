@@ -69,6 +69,9 @@ const { importBookmarks, exportBookmarks } = require("./bookmarks.cjs");
 const knowledge = require("./knowledge.cjs");
 const chat = require("./chat-runtime.cjs");
 const { parseAiEndpoint, validateAiUrl, aiFetch } = require("./ai-network.cjs");
+const { LocalMetrics } = require("./local-metrics.cjs");
+const { createDemoCapsule } = require("./demo-capsule.cjs");
+const { initialOnboardingStatus } = require("./onboarding-state.cjs");
 const { seedShortcuts, sanitizeShortcuts } = require("./shortcuts.cjs");
 const { historyCutoff } = require("./history.cjs");
 const {
@@ -111,6 +114,7 @@ let win,
   httpController = null,
   logs = [];
 let updater = null;
+let localMetrics = null;
 let accountSession = null;
 let accountApiBase = "https://accounts.atgex.tech";
 let accountStorageAvailable = false;
@@ -717,6 +721,11 @@ function snapshot() {
     fullScreen: !!win && !win.isDestroyed() && win.isFullScreen(),
     maximized: !!win && !win.isDestroyed() && win.isMaximized(),
     update: updater?.status() || null,
+    localMetrics: localMetrics?.status() || {
+      enabled: false,
+      totalEvents: 0,
+      events: {},
+    },
     effectiveTheme:
       state.settings.theme === "system"
         ? nativeTheme.shouldUseDarkColors
@@ -724,6 +733,14 @@ function snapshot() {
           : "light"
         : state.settings.theme,
   };
+}
+function recordMetric(name) {
+  try {
+    return localMetrics?.record(name) || false;
+  } catch (error) {
+    console.error("Local metrics could not be saved:", error.message);
+    return false;
+  }
 }
 function normalizedAccountBase(value) {
   const parsed = new URL(String(value || ""));
@@ -1558,15 +1575,23 @@ function close(id) {
 }
 async function init() {
   filename = path.join(app.getPath("userData"), "atom-state.json");
-  if (process.env.ATOM_SMOKE) state = initial();
-  else {
+  const hasStateFile = !process.env.ATOM_SMOKE && fs.existsSync(filename);
+  let savedState = null;
+  if (hasStateFile) {
     try {
-      state = JSON.parse(fs.readFileSync(filename, "utf8"));
-      if (state.version !== 1 || !state.workspaces?.length) throw Error();
+      const candidate = JSON.parse(fs.readFileSync(filename, "utf8"));
+      if (candidate.version === 1 && candidate.workspaces?.length)
+        savedState = candidate;
     } catch {
-      state = initial();
+      savedState = null;
     }
   }
+  state = savedState || initial();
+  state.onboardingStatus = initialOnboardingStatus({
+    hasStateFile,
+    savedStatus: savedState?.onboardingStatus,
+    smoke: !!process.env.ATOM_SMOKE,
+  });
   state.current = ws().id;
   for (const entry of state.downloads || []) {
     if (["progress", "paused"].includes(entry.status)) {
@@ -1609,6 +1634,7 @@ async function init() {
   if (!engines[state.settings.searchEngine])
     state.settings.searchEngine = "google";
   state.settings = { ...browserDefaults, ...state.settings };
+  localMetrics = new LocalMetrics(app.getPath("userData"));
   try {
     accountApiBase = normalizedAccountBase(
       state.accountApiBase || accountApiBase,
@@ -1702,7 +1728,7 @@ async function init() {
           )
             throw Error("Packaged updater configuration failed");
           const ok = await win.webContents.executeJavaScript(
-            "!!document.querySelector('.startSearch input') && !!document.querySelector('.startImport') && !!document.querySelector('.aititle')",
+            "!!document.querySelector('.startSearch input') && !!document.querySelector('.startImport') && !!document.querySelector('.aititle') && !document.querySelector('.onboardingBackdrop')",
           );
           const capture = await win.webContents.capturePage();
           fs.writeFileSync(
@@ -1720,6 +1746,8 @@ async function init() {
             const settings=!!document.querySelector('.browserSettings') && !!document.querySelector('.appearanceDesigner input[type=color]');
             [...document.querySelectorAll('.browserSettings nav button')].find(x=>x.textContent.includes('Запуск и главная')).click(); await wait();
             const importAction=[...document.querySelectorAll('.browserSettings button')].some(x=>x.textContent.includes('Импортировать закладки или проект'));
+            [...document.querySelectorAll('.browserSettings nav button')].find(x=>x.textContent.includes('Локальные метрики')).click(); await wait();
+            const metrics=!!document.querySelector('.localMetricsSettings') && !!document.querySelector('.localMetricsSummary');
             [...document.querySelectorAll('.browserSettings nav button')].find(x=>x.textContent.includes('Обновления')).click(); await wait();
             const updates=!!document.querySelector('.updateSettings .updateStatus');
             await window.atom.send('updateCheck'); await wait();
@@ -1731,7 +1759,7 @@ async function init() {
             document.querySelector('.dialoghead button').click(); await wait();
             const chat=!!document.querySelector('.chatControls');
             [...document.querySelectorAll('.left nav button')].find(x=>x.textContent.includes('Настройки')).click(); await wait();
-            return {hidden, settings, importAction, updates, checked, extensions, chat};
+            return {hidden, settings, importAction, metrics, updates, checked, extensions, chat};
           })()`);
           if (Object.values(settingsUi).some((value) => !value))
             throw Error(
@@ -2544,6 +2572,7 @@ if (hasInstanceLock)
   });
 app.on("before-quit", () => {
   updater?.stop();
+  localMetrics?.close();
   if (state) save();
 });
 app.on("window-all-closed", () => app.quit());
@@ -2553,6 +2582,83 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
   switch (type) {
     case "get":
       return snapshot();
+    case "onboardingComplete":
+      if (typeof d.localMetricsEnabled === "boolean")
+        localMetrics.setEnabled(d.localMetricsEnabled);
+      state.onboardingStatus = "complete";
+      publish();
+      return { ok: true };
+    case "onboardingImportStart":
+      if (typeof d.localMetricsEnabled === "boolean") {
+        localMetrics.setEnabled(d.localMetricsEnabled);
+        publish();
+      }
+      return createSwitchImportPreview();
+    case "demoCapsuleOpen": {
+      if (typeof d.localMetricsEnabled === "boolean")
+        localMetrics.setEnabled(d.localMetricsEnabled);
+      const owner = ws();
+      const store = new CapsuleStore(app.getPath("userData"));
+      let capsule = null;
+      if (state.demoCapsuleId) {
+        try {
+          capsule = store.get(state.demoCapsuleId);
+        } catch {}
+      }
+      if (!capsule) {
+        capsule = createDemoCapsule(owner.id);
+        store.write(capsule);
+        state.demoCapsuleId = capsule.id;
+      }
+      owner.capsules = [...new Set([...(owner.capsules || []), capsule.id])];
+      const restored = restoreSnapshot(capsule, "Демо · сравнение ноутбуков", {
+        tabFactory: tab,
+      });
+      const previous = ws();
+      for (const viewId of [...views.keys()]) removeView(viewId);
+      if (previous !== restored) unloadWorkspaceExtensions(previous);
+      state.workspaces.push(restored);
+      state.current = restored.id;
+      state.onboardingStatus = "complete";
+      logs = [];
+      recordMetric("first_project");
+      recordMetric("resumed_capsule");
+      ensure(active());
+      publish();
+      return { ok: true, workspaceId: restored.id, name: restored.name };
+    }
+    case "metricsToggle":
+      if (typeof d.enabled !== "boolean")
+        throw Error("Некорректная настройка локальных метрик");
+      localMetrics.setEnabled(d.enabled);
+      publish();
+      return localMetrics.status();
+    case "metricsClear": {
+      const answer = await dialog.showMessageBox(win, {
+        type: "question",
+        buttons: ["Отмена", "Очистить локальные метрики"],
+        defaultId: 0,
+        cancelId: 0,
+        message: "Очистить локальные метрики?",
+        detail: "Будут удалены только локальные счётчики и длительности Atom.",
+      });
+      if (answer.response !== 1) return false;
+      localMetrics.clear();
+      publish();
+      return localMetrics.status();
+    }
+    case "metricsExport": {
+      const pick = await dialog.showSaveDialog(win, {
+        defaultPath: "Atom-local-metrics.json",
+        filters: [{ name: "Отчёт локальных метрик", extensions: ["json"] }],
+      });
+      if (pick.canceled) return { ok: false, cancelled: true };
+      writeExportAtomically(
+        pick.filePath,
+        JSON.stringify(localMetrics.report(), null, 2),
+      );
+      return { ok: true, path: pick.filePath };
+    }
     case "account": {
       const operation = String(d.operation || "");
       if (operation === "configure") {
@@ -3187,6 +3293,8 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
       if (Buffer.byteLength(content, "utf8") > 10 * 1024 * 1024)
         throw Error("Файл экспорта превышает 10 MiB");
       writeExportAtomically(pick.filePath, content);
+      recordMetric("first_project");
+      recordMetric("exported_capsule");
       capsulePreviews.delete(d.id);
       return { ok: true, path: pick.filePath, format: d.format };
     }
@@ -3208,6 +3316,8 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
         nextStep: d.nextStep,
       });
       new CapsuleStore(app.getPath("userData")).write(capsule);
+      recordMetric("first_project");
+      recordMetric("saved_capsule");
       const owner = ws();
       owner.capsules = [...new Set([...(owner.capsules || []), capsule.id])];
       capsulePreviews.delete(d.id);
@@ -3317,6 +3427,9 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
       state.current = restored.id;
       logs = [];
       ensure(active());
+      state.onboardingStatus = "complete";
+      recordMetric("first_project");
+      recordMetric("resumed_capsule");
       publish();
       return { ok: true, workspaceId: restored.id, name: restored.name };
     }
@@ -3390,6 +3503,15 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
             break;
           default:
             throw Error("Операция Lens не поддерживается");
+        }
+        if (
+          d.operation === "cellSet" &&
+          d.value !== "" &&
+          d.value !== null &&
+          d.value !== undefined
+        ) {
+          recordMetric("first_project");
+          recordMetric("first_fact");
         }
         publish();
         return result;
@@ -3577,6 +3699,8 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
           value: d.value,
           comment: d.comment,
         });
+        recordMetric("first_project");
+        recordMetric("first_fact");
         lensCaptures.delete(d.id);
         publish();
         return result;
@@ -3733,6 +3857,9 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
       state.workspaces.push(w);
       state.current = w.id;
       logs = [];
+      state.onboardingStatus = "complete";
+      recordMetric("first_project");
+      if (selectedCapsule) recordMetric("imported_capsule");
       ensure(active());
       switchImportPreviews.delete(d.id);
       publish();
@@ -3934,6 +4061,7 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
           active: t.id,
         };
         state.workspaces.push(w);
+        recordMetric("first_project");
       }
       if (w) {
         if (w !== ws()) unloadWorkspaceExtensions(ws());

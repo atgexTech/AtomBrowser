@@ -11,6 +11,7 @@ import { ExtensionManager } from "./ExtensionManager";
 import { ExtensionMarketplace } from "./ExtensionMarketplace";
 import { HistoryPage } from "./HistoryPage";
 import { DownloadsPage } from "./DownloadsPage";
+import { Onboarding } from "./Onboarding";
 import { LensPanel } from "./LensPanel";
 import { PageError } from "./PageError";
 import { serviceColor } from "./ServiceIcon";
@@ -75,6 +76,7 @@ import "./history.css";
 import "./sidebar-style.css";
 import "./downloads.css";
 import "./lens.css";
+import "./onboarding.css";
 
 function accentInk(hex) {
   const channels = hex
@@ -234,8 +236,13 @@ function App() {
       return null;
     }
   }
-  async function startSwitchImport() {
-    const preview = await act("switchImportPreview");
+  async function startSwitchImport(localMetricsEnabled) {
+    const preview = await act(
+      typeof localMetricsEnabled === "boolean"
+        ? "onboardingImportStart"
+        : "switchImportPreview",
+      typeof localMetricsEnabled === "boolean" ? { localMetricsEnabled } : {},
+    );
     if (!preview || preview.cancelled) return;
     setImportPreview(preview);
     setImportName(preview.defaultName || "Импортированное пространство");
@@ -245,6 +252,16 @@ function App() {
       ),
     );
     M("Предпросмотр импорта");
+  }
+  async function finishOnboarding(localMetricsEnabled) {
+    await act("onboardingComplete", { localMetricsEnabled });
+  }
+  async function openDemoCapsule(localMetricsEnabled) {
+    const result = await act(
+      "demoCapsuleOpen",
+      typeof localMetricsEnabled === "boolean" ? { localMetricsEnabled } : {},
+    );
+    if (result?.ok) M("");
   }
   function closeSwitchImport() {
     if (importPreview)
@@ -1881,6 +1898,7 @@ function App() {
                 tab={t}
                 workspace={w}
                 update={liveUpdate || s.update}
+                localMetrics={s.localMetrics}
                 account={s.account}
                 onImport={startSwitchImport}
                 initialSection={
@@ -2099,6 +2117,9 @@ function App() {
             {modal === "Capsules" && (
               <div className="capsuleList">
                 <p>Локальные снимки текущего пространства.</p>
+                <button onClick={() => openDemoCapsule()}>
+                  Открыть локальную демо-капсулу
+                </button>
                 <button onClick={startCapsuleSave}>Сохранить Capsule</button>
                 {capsules.length ? (
                   capsules.map((capsule) => (
@@ -2870,6 +2891,14 @@ function App() {
             )}
           </div>
         </div>
+      )}
+      {s.onboardingStatus === "needed" && modal !== "Предпросмотр импорта" && (
+        <Onboarding
+          metricsEnabled={s.localMetrics?.enabled}
+          onComplete={finishOnboarding}
+          onDemo={openDemoCapsule}
+          onImport={startSwitchImport}
+        />
       )}
     </div>
   );

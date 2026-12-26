@@ -9,12 +9,14 @@ import {
   KeyRound,
   Sparkles,
   RefreshCw,
+  BarChart3,
   Info,
   UserRound,
 } from "lucide-react";
 import engines from "./search-engines.json";
 import { AppearanceDesigner } from "./AppearanceDesigner";
 import { UpdateSettings } from "./UpdateSettings";
+import { LocalMetricsSettings } from "./LocalMetricsSettings";
 
 const sections = [
   ["appearance", "Внешний вид", Palette],
@@ -26,6 +28,7 @@ const sections = [
   ["keyboard", "Горячие клавиши", Keyboard],
   ["ai", "AI Workspace", Sparkles],
   ["updates", "Обновления", RefreshCw],
+  ["metrics", "Локальные метрики", BarChart3],
   ["about", "О браузере", Info],
   ["account", "Atgex аккаунт", UserRound],
 ];
@@ -38,6 +41,7 @@ export function BrowserSettings({
   tab,
   workspace,
   update,
+  localMetrics,
   account,
   onImport,
   initialSection = "appearance",
@@ -434,6 +438,9 @@ export function BrowserSettings({
           </div>
         )}
         {section === "updates" && <UpdateSettings update={update} act={act} />}
+        {section === "metrics" && (
+          <LocalMetricsSettings metrics={localMetrics} act={act} />
+        )}
         {section === "about" && (
           <section className="aboutBrowser">
             <img src="atom-logo.png" alt="" />
