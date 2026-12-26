@@ -466,6 +466,10 @@ function adaptWorkspaceV1(data, { now = new Date() } = {}) {
     const item = data.tabs[index];
     try {
       if (!item || typeof item !== "object") throw Error();
+      if (item.private === true) {
+        addExclusion("tab", index, "Приватная вкладка исключена");
+        continue;
+      }
       const originalUrl = webUrl(item.url);
       const transfer = safeTransferUrl(originalUrl);
       const groupName =
@@ -495,7 +499,10 @@ function adaptWorkspaceV1(data, { now = new Date() } = {}) {
         queryRemoved: transfer.queryRemoved,
         fragmentRemoved: transfer.fragmentRemoved,
         title: cleanTitle(item.title, transfer.url),
+        titleLength:
+          typeof item.title === "string" ? item.title.trim().length : 0,
         order: candidateTabs.length,
+        ...(groupName ? { groupName } : {}),
         ...(groupId ? { groupId } : {}),
         pinned: item.pinned === true,
       };
@@ -505,6 +512,8 @@ function adaptWorkspaceV1(data, { now = new Date() } = {}) {
         sourceIndex: _sourceIndex,
         queryRemoved: _queryRemoved,
         fragmentRemoved: _fragmentRemoved,
+        titleLength: _titleLength,
+        groupName: _groupName,
         ...safeTab
       } = candidate;
       capsule.workspace.tabs.push(safeTab);
@@ -535,6 +544,8 @@ function adaptWorkspaceV1(data, { now = new Date() } = {}) {
         queryRemoved: transfer.queryRemoved,
         fragmentRemoved: transfer.fragmentRemoved,
         order: candidateBookmarks.length,
+        titleLength:
+          typeof item?.title === "string" ? item.title.trim().length : 0,
         folderPath: [],
       };
       candidateBookmarks.push(candidate);
@@ -543,6 +554,7 @@ function adaptWorkspaceV1(data, { now = new Date() } = {}) {
         sourceIndex: _sourceIndex,
         queryRemoved: _queryRemoved,
         fragmentRemoved: _fragmentRemoved,
+        titleLength: _titleLength,
         ...safeBookmark
       } = candidate;
       capsule.workspace.bookmarks.push(safeBookmark);
@@ -572,6 +584,8 @@ function adaptWorkspaceV1(data, { now = new Date() } = {}) {
         sourceIndex: index,
         queryRemoved: transfer.queryRemoved,
         fragmentRemoved: transfer.fragmentRemoved,
+        titleLength:
+          typeof item?.title === "string" ? item.title.trim().length : 0,
       });
     } catch (error) {
       addExclusion(
@@ -601,7 +615,7 @@ function adaptWorkspaceV1(data, { now = new Date() } = {}) {
     }
     candidateTasks.push({
       id: randomUUID(),
-      text: item.text.trim(),
+      text: item.text,
       done: item.done === true,
       order: index,
     });
@@ -676,6 +690,7 @@ function adaptWorkspaceV1(data, { now = new Date() } = {}) {
         sourceIndex: _sourceIndex,
         queryRemoved: _queryRemoved,
         fragmentRemoved: _fragmentRemoved,
+        titleLength: _titleLength,
         ...item
       }) => item,
     );

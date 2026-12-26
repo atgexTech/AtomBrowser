@@ -11,6 +11,7 @@ export function NewTabPage({
   privateTab,
   navigate,
   manage,
+  importData,
 }) {
   const [query, Q] = useState("");
   const [focused, F] = useState(false);
@@ -127,6 +128,11 @@ export function NewTabPage({
           )}
         </div>
         <div className="startEngine">Поисковая система · {engine.name}</div>
+        {!privateTab && (
+          <button className="startImport" onClick={importData}>
+            Импортировать закладки или проект
+          </button>
+        )}
         {!privateTab && (
           <section className="startLinks">
             <div className="startLinksHead">

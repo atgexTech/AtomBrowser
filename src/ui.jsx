@@ -114,6 +114,9 @@ function App() {
   const [sidebarDraft, setSidebarDraft] = useState(null);
   const [files, setFiles] = useState([]),
     [copied, setCopied] = useState(-1);
+  const [importPreview, setImportPreview] = useState(null);
+  const [importSelected, setImportSelected] = useState({});
+  const [importName, setImportName] = useState("");
   const [storeBusy, setStoreBusy] = useState(false);
   const [liveUpdate, setLiveUpdate] = useState(null);
   const [shortcutsExpanded, setShortcutsExpanded] = useState(true);
@@ -191,6 +194,25 @@ function App() {
       E(e.message);
       return null;
     }
+  }
+  async function startSwitchImport() {
+    const preview = await act("switchImportPreview");
+    if (!preview || preview.cancelled) return;
+    setImportPreview(preview);
+    setImportName(preview.defaultName || "Импортированное пространство");
+    setImportSelected(
+      Object.fromEntries(
+        preview.items.map((item) => [item.id, !!item.defaultSelected]),
+      ),
+    );
+    M("Предпросмотр импорта");
+  }
+  function closeSwitchImport() {
+    if (importPreview)
+      api.send("switchImportCancel", { id: importPreview.id }).catch(() => {});
+    setImportPreview(null);
+    setImportSelected({});
+    M("");
   }
   useEffect(() => {
     api.send("get").then(S);
@@ -618,7 +640,11 @@ function App() {
             <div
               key={z.id}
               className={"tab " + (z.id === t.id ? "sel" : "")}
-              title={z.title}
+              title={
+                z.deferred
+                  ? `Отложенная ссылка · нажмите чтобы открыть · ${z.title}`
+                  : z.title
+              }
               draggable
               onDragStart={(e) => e.dataTransfer.setData("text/plain", z.id)}
               onDragOver={(e) => e.preventDefault()}
@@ -652,6 +678,7 @@ function App() {
               </i>
               <span>
                 {z.private ? "◈ " : ""}
+                {z.deferred ? "↗ " : ""}
                 {z.title}
               </span>
               <button
@@ -1167,6 +1194,7 @@ function App() {
                 privateTab={t.private}
                 navigate={nav}
                 manage={() => open("Быстрые ссылки")}
+                importData={startSwitchImport}
               />
             ) : null}
           </div>
@@ -1563,21 +1591,24 @@ function App() {
                 ? "readerDialog"
                 : modal === "Расширения"
                   ? "extensionDialog"
-                  : [
-                        "Настройки",
-                        "Настройки приватности",
-                        "Настройки разрешений",
-                        "Обновления",
-                      ].includes(modal)
-                    ? "settingsDialog"
-                    : "")
+                  : modal === "Предпросмотр импорта"
+                    ? "switchImportDialog"
+                    : [
+                          "Настройки",
+                          "Настройки приватности",
+                          "Настройки разрешений",
+                          "Обновления",
+                        ].includes(modal)
+                      ? "settingsDialog"
+                      : "")
             }
           >
             <div className="dialoghead">
               <h2>{tool || modal}</h2>
               <button
                 onClick={() => {
-                  M("");
+                  if (modal === "Предпросмотр импорта") closeSwitchImport();
+                  else M("");
                   J("");
                 }}
               >
@@ -1668,6 +1699,7 @@ function App() {
                 workspace={w}
                 update={liveUpdate || s.update}
                 account={s.account}
+                onImport={startSwitchImport}
                 initialSection={
                   modal === "Настройки приватности"
                     ? "privacy"
@@ -1873,10 +1905,162 @@ function App() {
                 <button onClick={() => act("exportWorkspace")}>
                   Экспортировать текущее
                 </button>
-                <button onClick={() => act("importWorkspace")}>
-                  Импортировать пространство
+                <button onClick={startSwitchImport}>
+                  Импортировать данные или пространство
                 </button>
               </>
+            )}
+            {modal === "Предпросмотр импорта" && importPreview && (
+              <div className="switchImportPreview">
+                <p>
+                  Проверьте ссылки и содержимое. Импорт создаст новое
+                  пространство; выбранные сайты останутся отложенными до нажатия
+                  на вкладку.
+                </p>
+                <label>
+                  Название нового пространства
+                  <input
+                    value={importName}
+                    maxLength={40}
+                    onChange={(event) => setImportName(event.target.value)}
+                  />
+                </label>
+                <div className="switchImportSummary">
+                  <strong>{importPreview.summary.items} элементов</strong>
+                  <span>{importPreview.summary.links} ссылок</span>
+                  <span>{importPreview.summary.groups} групп</span>
+                  <span>{importPreview.summary.duplicates} дублей</span>
+                  <span>{importPreview.summary.excluded} исключено</span>
+                  {(importPreview.summary.queryRemoved ||
+                    importPreview.summary.fragmentRemoved) && (
+                    <span>
+                      Очищено адресов: query{" "}
+                      {importPreview.summary.queryRemoved}, fragment{" "}
+                      {importPreview.summary.fragmentRemoved}
+                    </span>
+                  )}
+                  {importPreview.summary.lensTables > 0 && (
+                    <span>
+                      Lens: {importPreview.summary.lensTables} таблиц,{" "}
+                      {importPreview.summary.evidence} источников
+                    </span>
+                  )}
+                </div>
+                <div className="list switchImportItems">
+                  {importPreview.items.map((item) => {
+                    const kind =
+                      {
+                        tab: "Отложенная вкладка",
+                        bookmark: "Закладка",
+                        shortcut: "Быстрая ссылка",
+                        note: "Заметка",
+                        task: "Задача",
+                        knowledge: "Документ базы знаний",
+                        lensTable: "Таблица Lens",
+                        capsuleDetails: "Описание Capsule",
+                      }[item.type] || item.type;
+                    const title = item.title || item.name || kind;
+                    const detail =
+                      item.url ||
+                      item.source ||
+                      (typeof item.text === "string"
+                        ? `${item.text.length} символов`
+                        : "");
+                    return (
+                      <label className="switchImportItem" key={item.id}>
+                        <input
+                          type="checkbox"
+                          checked={!!importSelected[item.id]}
+                          disabled={!!item.overLimit}
+                          onChange={(event) =>
+                            setImportSelected((previous) => ({
+                              ...previous,
+                              [item.id]: event.target.checked,
+                            }))
+                          }
+                        />
+                        <span>
+                          <strong>
+                            {kind} · {title}
+                          </strong>
+                          {item.folderPath?.length > 0 && (
+                            <small>{item.folderPath.join(" / ")}</small>
+                          )}
+                          {item.group && <small>Группа · {item.group}</small>}
+                          {detail && <small>{detail}</small>}
+                          {item.duplicateOf && (
+                            <small>Повторяет другой выбранный адрес</small>
+                          )}
+                          {item.overLimit && <small>{item.limitMessage}</small>}
+                          {item.evidenceCount > 0 && (
+                            <small>Доказательств · {item.evidenceCount}</small>
+                          )}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                {importPreview.exclusions.length > 0 && (
+                  <details className="switchImportExclusions">
+                    <summary>
+                      Исключения ({importPreview.exclusions.length})
+                    </summary>
+                    {importPreview.exclusions
+                      .slice(0, 100)
+                      .map((item, index) => (
+                        <p key={index}>
+                          {item.line ? `Строка ${item.line}: ` : ""}
+                          {item.reason}
+                        </p>
+                      ))}
+                    {importPreview.exclusions.length > 100 && (
+                      <small>Показаны первые 100 исключений.</small>
+                    )}
+                  </details>
+                )}
+                {importPreview.limitsExceeded.length > 0 && (
+                  <p>
+                    Превышены лимиты для {importPreview.limitsExceeded.length}{" "}
+                    категорий. Снимите выбор с лишних элементов; исходный файл
+                    не изменён.
+                  </p>
+                )}
+                <div className="switchImportActions">
+                  <button onClick={closeSwitchImport}>Отмена</button>
+                  <button
+                    disabled={
+                      !importName.trim() ||
+                      !importPreview.items.some(
+                        (item) => importSelected[item.id],
+                      )
+                    }
+                    onClick={async () => {
+                      const selectedIds = importPreview.items
+                        .filter((item) => importSelected[item.id])
+                        .map((item) => item.id);
+                      const result = await act("switchImportCommit", {
+                        id: importPreview.id,
+                        hash: importPreview.hash,
+                        selectedIds,
+                        name: importName,
+                      });
+                      if (result?.ok) {
+                        setImportPreview(null);
+                        setImportSelected({});
+                        M("");
+                      }
+                    }}
+                  >
+                    Создать пространство (
+                    {
+                      importPreview.items.filter(
+                        (item) => importSelected[item.id],
+                      ).length
+                    }
+                    )
+                  </button>
+                </div>
+              </div>
             )}
             {modal === "Редактировать пространство" && (
               <form
@@ -1972,8 +2156,8 @@ function App() {
                 </div>
                 {modal === "Закладки" && (
                   <>
-                    <button onClick={() => act("bookmarkImport")}>
-                      Импортировать HTML
+                    <button onClick={startSwitchImport}>
+                      Импортировать HTML или список URL
                     </button>
                     <button onClick={() => act("bookmarkExport")}>
                       Экспортировать HTML

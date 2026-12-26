@@ -187,6 +187,11 @@ test("workspace v1 conversion preserves order and defaults to scrubbed, selected
           title: "Второй",
           group: "Кандидаты",
         },
+        {
+          url: "https://private.example.com/",
+          title: "Приватная вкладка",
+          private: true,
+        },
       ],
       bookmarks: [
         { url: "https://docs.example.com/?auth=secret", title: "Docs" },
@@ -213,6 +218,12 @@ test("workspace v1 conversion preserves order and defaults to scrubbed, selected
   );
   assert.equal(converted.capsule.workspace.tabs[0].pinned, true);
   assert.equal(converted.capsule.workspace.tabs[1].order, 1);
+  assert.ok(
+    converted.exclusions.some(
+      (item) =>
+        item.kind === "tab" && item.reason === "Приватная вкладка исключена",
+    ),
+  );
   assert.equal(
     converted.capsule.workspace.tabs[0].groupId,
     converted.capsule.workspace.tabs[1].groupId,
@@ -237,7 +248,7 @@ test("workspace v1 conversion preserves order and defaults to scrubbed, selected
   assert.match(converted.candidates.tabs[0].originalUrl, /token=private/);
   assert.equal(converted.candidates.tabs[0].queryRemoved, true);
   assert.equal(converted.candidates.tabs[0].fragmentRemoved, true);
-  assert.equal(converted.exclusions.length, 2);
+  assert.equal(converted.exclusions.length, 3);
   assert.equal(JSON.stringify(converted.capsule).includes("private"), false);
   assert.equal(validateCapsule(converted.capsule), converted.capsule);
 });

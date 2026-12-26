@@ -39,6 +39,7 @@ export function BrowserSettings({
   workspace,
   update,
   account,
+  onImport,
   initialSection = "appearance",
 }) {
   const [section, S] = useState(initialSection),
@@ -181,6 +182,9 @@ export function BrowserSettings({
               }}
             >
               Использовать новую вкладку
+            </button>
+            <button className="settingButton" onClick={() => onImport?.()}>
+              Импортировать закладки или проект
             </button>
             <form
               onSubmit={async (e) => {

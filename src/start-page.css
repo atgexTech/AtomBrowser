@@ -115,6 +115,19 @@
   color: #92a3b8;
   font-size: 12px;
 }
+.startImport {
+  margin-top: 12px;
+  padding: 8px 13px;
+  border: 1px solid #3c5269;
+  border-radius: 9px;
+  background: #1d2836;
+  color: #b7c8da;
+  cursor: pointer;
+}
+.startImport:hover {
+  border-color: #31c7e6;
+  color: #e6f8fc;
+}
 .startLinks {
   text-align: left;
   border-top: 1px solid #2c3949;
@@ -193,6 +206,11 @@
 }
 .light .startSearch input {
   color: #273649;
+}
+.light .startImport {
+  background: #f9fbff;
+  border-color: #c4cfdd;
+  color: #41566d;
 }
 @media (max-width: 1050px) {
   .startPage {

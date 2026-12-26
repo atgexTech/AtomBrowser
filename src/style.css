@@ -677,6 +677,70 @@ footer {
   display: grid;
   gap: 12px;
 }
+.switchImportDialog {
+  width: min(920px, 94vw);
+}
+.switchImportPreview {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.switchImportSummary,
+.switchImportActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.switchImportSummary > * {
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.switchImportItems {
+  max-height: 42vh;
+  gap: 6px;
+}
+.switchImportItem {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 80%, transparent);
+}
+.switchImportItem input {
+  width: 16px;
+  margin: 3px 0 0;
+}
+.switchImportItem > span {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.switchImportItem small {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.switchImportExclusions {
+  max-height: 160px;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.switchImportExclusions p {
+  margin: 6px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.switchImportActions {
+  justify-content: flex-end;
+}
 .dialoghead {
   justify-content: space-between;
 }

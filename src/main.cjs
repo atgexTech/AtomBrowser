@@ -14,7 +14,9 @@ const {
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { randomUUID } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
+const { readImportFile, buildSelectedCapsule } = require("./switch-import.cjs");
+const { CapsuleStore } = require("./capsule-format.cjs");
 if (process.env.ATOM_SMOKE) {
   app.disableHardwareAcceleration();
   const dir = path.join(process.cwd(), ".smoke-data");
@@ -102,6 +104,7 @@ const downloadItems = new Map();
 const certificateTabs = new WeakMap();
 const certificateGrants = new Map();
 const certificateChallenges = new Map();
+const switchImportPreviews = new Map();
 app.on(
   "certificate-error",
   (event, wc, url, error, certificate, callback, isMainFrame) => {
@@ -266,11 +269,7 @@ function configurePermissions(ses, owner, privateTab) {
       permission,
     );
     if (p === "fullscreen")
-      return (
-        !!key &&
-        !!wc &&
-        views.get(active()?.id)?.webContents === wc
-      );
+      return !!key && !!wc && views.get(active()?.id)?.webContents === wc;
     return (
       !!key &&
       (temporary.get(key) === true ||
@@ -786,6 +785,41 @@ function publish() {
   if (win && !win.isDestroyed()) win.webContents.send("atom:state", snapshot());
   layout();
 }
+async function createSwitchImportPreview() {
+  const pick = await dialog.showOpenDialog(win, {
+    properties: ["openFile"],
+    filters: [
+      { name: "HTML bookmarks", extensions: ["html", "htm"] },
+      { name: "URL list", extensions: ["txt", "urls", "list"] },
+      { name: "Atom workspace or Capsule", extensions: ["json", "atom"] },
+    ],
+  });
+  if (pick.canceled || !pick.filePaths.length) return { cancelled: true };
+  const preview = readImportFile(pick.filePaths[0]);
+  const hash = createHash("sha256")
+    .update(JSON.stringify(preview), "utf8")
+    .digest("hex");
+  const id = randomUUID();
+  const now = Date.now();
+  for (const [previewId, entry] of switchImportPreviews)
+    if (now - entry.createdAt > 10 * 60 * 1000)
+      switchImportPreviews.delete(previewId);
+  while (switchImportPreviews.size >= 10)
+    switchImportPreviews.delete(switchImportPreviews.keys().next().value);
+  switchImportPreviews.set(id, {
+    preview,
+    hash,
+    ownerId: ws().id,
+    createdAt: now,
+  });
+  const { capsule, ...publicPreview } = preview;
+  return {
+    id,
+    hash,
+    ownerId: ws().id,
+    ...publicPreview,
+  };
+}
 function toggleFullscreen() {
   if (!win || win.isDestroyed()) return;
   manualFullscreen = !manualFullscreen;
@@ -921,6 +955,7 @@ function watchDownloads(partition) {
   });
 }
 function ensure(t) {
+  if (t?.deferred) return;
   if (t && !t.private) seedShortcuts(ws());
   if (t && !t.private) loadWorkspaceExtensions(ws());
   if (!t || t.url.startsWith("atom://")) return;
@@ -1278,7 +1313,9 @@ function ensure(t) {
   return v;
 }
 function select(id) {
-  if (ws().tabs.some((t) => t.id === id)) {
+  const target = ws().tabs.find((t) => t.id === id);
+  if (target) {
+    delete target.deferred;
     if (htmlFullscreenTab && htmlFullscreenTab !== id)
       setHtmlFullscreen(htmlFullscreenTab, false);
     if (active()?.id !== id)
@@ -1287,7 +1324,7 @@ function select(id) {
       views.get(active()?.id)?.webContents.stopFindInPage("clearSelection");
     ws().active = id;
     logs = [];
-    ensure(active());
+    ensure(target);
     publish();
   }
 }
@@ -1324,6 +1361,7 @@ function add(url = "atom://new", privateTab = false) {
   return t;
 }
 function loadTab(t, url) {
+  delete t.deferred;
   if (htmlFullscreenTab === t.id) setHtmlFullscreen(t.id, false);
   delete t.error;
   delete t.certificate;
@@ -1537,7 +1575,7 @@ async function init() {
           )
             throw Error("Packaged updater configuration failed");
           const ok = await win.webContents.executeJavaScript(
-            "!!document.querySelector('.startSearch input') && !!document.querySelector('.aititle')",
+            "!!document.querySelector('.startSearch input') && !!document.querySelector('.startImport') && !!document.querySelector('.aititle')",
           );
           const capture = await win.webContents.capturePage();
           fs.writeFileSync(
@@ -1553,17 +1591,20 @@ async function init() {
             document.querySelector('button[title^="Показать или скрыть левую панель"]').click(); await wait();
             [...document.querySelectorAll('.left nav button')].find(x=>x.textContent.includes('Настройки')).click(); await wait();
             const settings=!!document.querySelector('.browserSettings') && !!document.querySelector('.appearanceDesigner input[type=color]');
+            [...document.querySelectorAll('.browserSettings nav button')].find(x=>x.textContent.includes('Запуск и главная')).click(); await wait();
+            const importAction=[...document.querySelectorAll('.browserSettings button')].some(x=>x.textContent.includes('Импортировать закладки или проект'));
             [...document.querySelectorAll('.browserSettings nav button')].find(x=>x.textContent.includes('Обновления')).click(); await wait();
             const updates=!!document.querySelector('.updateSettings .updateStatus');
-            [...document.querySelectorAll('.updateSettings button')].find(x=>x.textContent.includes('Проверить сейчас')).click(); await wait();
-            const checked=document.querySelector('.updateStatus')?.textContent.includes('Опубликованные релизы не найдены');
+            await window.atom.send('updateCheck'); await wait();
+            const updateText=document.querySelector('.updateStatus')?.textContent || '';
+            const checked=['Опубликованные релизы не найдены','Установлена актуальная версия','Доступна новая версия'].some(x=>updateText.includes(x));
             document.querySelector('.dialoghead button').click(); await wait();
             document.querySelector('button[title="Расширения"]').click(); await wait();
             const extensions=!!document.querySelector('.extensionManager form');
             document.querySelector('.dialoghead button').click(); await wait();
             const chat=!!document.querySelector('.chatControls');
             [...document.querySelectorAll('.left nav button')].find(x=>x.textContent.includes('Настройки')).click(); await wait();
-            return {hidden, settings, updates, checked, extensions, chat};
+            return {hidden, settings, importAction, updates, checked, extensions, chat};
           })()`);
           if (Object.values(settingsUi).some((value) => !value))
             throw Error(
@@ -2485,23 +2526,151 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
       ws().bookmarks = (ws().bookmarks || []).filter((x) => x.url !== d.url);
       publish();
       break;
-    case "bookmarkImport": {
-      const owner = ws();
-      const pick = await dialog.showOpenDialog(win, {
-        properties: ["openFile"],
-        filters: [{ name: "HTML", extensions: ["html", "htm"] }],
-      });
-      if (pick.canceled) break;
-      const file = pick.filePaths[0];
-      if (fs.statSync(file).size > 5000000) throw Error("Файл слишком большой");
-      const incoming = importBookmarks(fs.readFileSync(file, "utf8"));
-      const existing = new Set((owner.bookmarks || []).map((x) => x.url));
-      owner.bookmarks = [
-        ...(owner.bookmarks || []),
-        ...incoming.filter((x) => !existing.has(x.url)),
-      ].slice(0, 5000);
+    case "bookmarkImport":
+    case "importWorkspace":
+    case "switchImportPreview":
+      return createSwitchImportPreview();
+    case "switchImportCancel":
+      if (typeof d.id === "string") switchImportPreviews.delete(d.id);
+      return true;
+    case "switchImportCommit": {
+      const entry = switchImportPreviews.get(d.id);
+      if (
+        !entry ||
+        Date.now() - entry.createdAt > 10 * 60 * 1000 ||
+        entry.ownerId !== ws().id ||
+        !state.workspaces.some((workspace) => workspace.id === entry.ownerId) ||
+        d.hash !== entry.hash
+      ) {
+        switchImportPreviews.delete(d.id);
+        throw Error("Предпросмотр импорта устарел. Выберите файл ещё раз.");
+      }
+      if (
+        !Array.isArray(d.selectedIds) ||
+        d.selectedIds.length > 20000 ||
+        d.selectedIds.some((id) => typeof id !== "string") ||
+        new Set(d.selectedIds).size !== d.selectedIds.length
+      )
+        throw Error("Некорректный выбор элементов импорта");
+      const selected = new Set(d.selectedIds);
+      const items = entry.preview.items.filter((item) => selected.has(item.id));
+      if (items.length !== selected.size)
+        throw Error("Состав импорта изменился. Откройте preview заново.");
+      if (!items.length)
+        throw Error("Выберите хотя бы один элемент для импорта");
+      const name = String(d.name || "").trim();
+      if (!name || name.length > 40)
+        throw Error(
+          "Название пространства должно содержать от 1 до 40 символов",
+        );
+      if (items.some((item) => item.overLimit))
+        throw Error("Снимите выбор с элементов, которые превышают лимиты");
+      const counts = {};
+      for (const item of items)
+        counts[item.type] = (counts[item.type] || 0) + 1;
+      for (const [type, limit] of Object.entries({
+        tab: 1000,
+        bookmark: 1000,
+        shortcut: 40,
+        note: 200,
+        task: 1000,
+        knowledge: 100,
+        lensTable: 100,
+      }))
+        if ((counts[type] || 0) > limit)
+          throw Error(`Для ${type} превышен лимит ${limit}`);
+      if (
+        (counts.tab || 0) + (counts.bookmark || 0) + (counts.shortcut || 0) >
+        1000
+      )
+        throw Error("Выбрано больше 1000 ссылок");
+
+      let selectedCapsule = null;
+      if (entry.preview.format === "capsule-v2") {
+        selectedCapsule = buildSelectedCapsule(
+          entry.preview,
+          d.selectedIds,
+          name,
+        );
+      }
+      const id = selectedCapsule?.workspace.id || randomUUID();
+      const landing = tab(home);
+      const importedTabs = items
+        .filter((item) => item.type === "tab")
+        .map((item) => {
+          const imported = tab(item.url);
+          imported.title = item.title;
+          imported.group = item.group || "";
+          imported.pinned = !!item.pinned;
+          imported.deferred = true;
+          return imported;
+        });
+      const notes = items.filter((item) => item.type === "note");
+      const w = {
+        id,
+        name,
+        color: selectedCapsule?.workspace.color || "#27c9e8",
+        tabs: [landing, ...importedTabs],
+        active: landing.id,
+        bookmarks: items
+          .filter((item) => item.type === "bookmark")
+          .map((item) => ({
+            url: item.url,
+            title: item.title,
+            folderPath: item.folderPath || [],
+            order: item.order,
+          })),
+        shortcuts: items
+          .filter((item) => item.type === "shortcut")
+          .map((item) => ({ url: item.url, name: item.title.slice(0, 40) })),
+        shortcutsSeedVersion: 1,
+        notes: notes
+          .map((item) =>
+            item.title ? `${item.title}\n${item.text}` : item.text,
+          )
+          .join("\n\n"),
+        importedNotes: notes.map((item) => ({
+          id: item.capsuleItemId || item.id,
+          title: item.title || "",
+          text: item.text,
+        })),
+        tasks: items
+          .filter((item) => item.type === "task")
+          .map((item) => ({
+            id: randomUUID(),
+            text: item.text,
+            done: !!item.done,
+          })),
+      };
+      const documents = [];
+      for (const item of items.filter((entry) => entry.type === "knowledge"))
+        knowledge.addDocument(
+          documents,
+          item.name,
+          item.text,
+          item.source || "",
+        );
+      if (documents.length) knowledgeFor(w.id).write(documents);
+      if (selectedCapsule) {
+        const capsuleStore = new CapsuleStore(app.getPath("userData"));
+        capsuleStore.write(selectedCapsule);
+        w.capsuleId = selectedCapsule.id;
+      }
+      const previous = ws();
+      for (const viewId of [...views.keys()]) removeView(viewId);
+      if (previous !== w) unloadWorkspaceExtensions(previous);
+      state.workspaces.push(w);
+      state.current = w.id;
+      logs = [];
+      ensure(active());
+      switchImportPreviews.delete(d.id);
       publish();
-      break;
+      return {
+        ok: true,
+        workspaceId: w.id,
+        name: w.name,
+        imported: items.length,
+      };
     }
     case "bookmarkExport": {
       const owner = ws();
@@ -2743,78 +2912,6 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
           })),
       };
       fs.writeFileSync(pick.filePath, JSON.stringify(data, null, 2));
-      break;
-    }
-    case "importWorkspace": {
-      const pick = await dialog.showOpenDialog(win, {
-        properties: ["openFile"],
-        filters: [{ name: "Atom workspace", extensions: ["json"] }],
-      });
-      if (pick.canceled) break;
-      const file = pick.filePaths[0];
-      if (fs.statSync(file).size > 10000000)
-        throw Error("Файл слишком большой");
-      const data = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (data.format !== "atom-workspace-1" || !Array.isArray(data.tabs))
-        throw Error("Неверный формат пространства");
-      const tabs = data.tabs.slice(0, 100).map((x) => {
-        const t = tab(normalize(x.url));
-        t.title = String(x.title || t.title).slice(0, 200);
-        t.group = String(x.group || "").slice(0, 40);
-        t.pinned = !!x.pinned;
-        return t;
-      });
-      if (!tabs.length) tabs.push(tab("atom://new"));
-      const bookmarks = [];
-      for (const b of (Array.isArray(data.bookmarks)
-        ? data.bookmarks
-        : []
-      ).slice(0, 1000)) {
-        try {
-          bookmarks.push({
-            url: normalize(b.url),
-            title: String(b.title || b.url).slice(0, 200),
-          });
-        } catch {}
-      }
-      const w = {
-        id: randomUUID(),
-        name: String(data.name || "Импорт").slice(0, 40),
-        color: /^#[0-9a-f]{6}$/i.test(data.color) ? data.color : "#27c9e8",
-        tabs,
-        active: tabs[0].id,
-        bookmarks,
-        ...(Array.isArray(data.shortcuts)
-          ? {
-              shortcuts: sanitizeShortcuts(data.shortcuts),
-              shortcutsSeedVersion: 1,
-            }
-          : {}),
-        notes: String(data.notes || "").slice(0, 200000),
-        tasks: (Array.isArray(data.tasks) ? data.tasks : [])
-          .slice(0, 100)
-          .map((t) => ({
-            id: randomUUID(),
-            text: String(t.text || "").slice(0, 300),
-            done: !!t.done,
-          })),
-      };
-      const documents = [];
-      for (const doc of (Array.isArray(data.knowledge)
-        ? data.knowledge
-        : []
-      ).slice(0, 100)) {
-        let source = "";
-        if (/^https?:\/\//i.test(String(doc.source || ""))) {
-          try {
-            source = normalize(doc.source);
-          } catch {}
-        }
-        knowledge.addDocument(documents, doc.name, doc.text || "", source);
-      }
-      if (documents.length) knowledgeFor(w.id).write(documents);
-      state.workspaces.push(w);
-      publish();
       break;
     }
     case "deleteWorkspace": {
@@ -3060,10 +3157,21 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
       break;
     case "tasks": {
       if (!Array.isArray(d.tasks)) break;
-      ws().tasks = d.tasks.slice(0, 100).map((t) => ({
-        id: String(t.id).slice(0, 80),
-        text: String(t.text).slice(0, 300),
-        done: !!t.done,
+      if (d.tasks.length > 1000) throw Error("Список задач больше лимита 1000");
+      if (
+        d.tasks.some(
+          (task) =>
+            !task ||
+            typeof task.id !== "string" ||
+            typeof task.text !== "string" ||
+            task.text.length > 2000,
+        )
+      )
+        throw Error("Задача должна содержать не больше 2000 символов");
+      ws().tasks = d.tasks.map((task) => ({
+        id: task.id.slice(0, 80),
+        text: task.text,
+        done: !!task.done,
       }));
       publish();
       break;
