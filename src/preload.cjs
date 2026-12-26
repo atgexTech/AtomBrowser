@@ -40,6 +40,11 @@ contextBridge.exposeInMainWorld("atomFocus", {
     ipcRenderer.on("atom:open-panel", handler);
     return () => ipcRenderer.removeListener("atom:open-panel", handler);
   },
+  onLensCapture: (fn) => {
+    const handler = (_, value) => fn(value);
+    ipcRenderer.on("atom:lens-capture", handler);
+    return () => ipcRenderer.removeListener("atom:lens-capture", handler);
+  },
   onFindResult: (fn) => {
     const handler = (_, value) => fn(value);
     ipcRenderer.on("atom:find-result", handler);

@@ -64,8 +64,18 @@ function createSnapshotPreview(
   const input = snapshotInput(workspace, knowledge);
   const converted = adaptWorkspaceV1(input, { now });
   const capsule = converted.capsule;
+  capsule.workspace.id = workspace.id;
   capsule.workspace.tasks = structuredClone(converted.candidates.tasks);
   capsule.workspace.knowledge = structuredClone(converted.candidates.knowledge);
+  capsule.lens.tables = Array.isArray(workspace.lensTables)
+    ? structuredClone(workspace.lensTables).map((table) => ({
+        ...table,
+        workspaceId: workspace.id,
+      }))
+    : [];
+  capsule.lens.evidence = Array.isArray(workspace.lensEvidence)
+    ? structuredClone(workspace.lensEvidence)
+    : [];
   const items = [];
   const push = (type, list, label, opts = {}) => {
     for (const [index, item] of list.entries()) {
@@ -130,6 +140,18 @@ function createSnapshotPreview(
         ? knowledge[index].parts.join("\n").length
         : 0) > 50000 || index >= 100,
   });
+  for (const [index, table] of capsule.lens.tables.entries())
+    items.push({
+      id: table.id,
+      type: "lensTable",
+      label: "Таблица Lens",
+      title: table.name,
+      evidenceCount: capsule.lens.evidence.filter(
+        (evidence) => evidence.tableId === table.id,
+      ).length,
+      defaultSelected: index < 100 && table.rows.length <= 1000,
+      overLimit: index >= 100 || table.rows.length > 1000,
+    });
   const exclusions = converted.exclusions.map((item) => ({
     type: item.kind,
     index: item.index,
@@ -187,6 +209,26 @@ function buildSnapshot(preview, selectedIds, metadata = {}) {
     capsule.workspace[field] = capsule.workspace[field].filter((item) =>
       idsFor(type).has(item.id),
     );
+  const selectedTableIds = idsFor("lensTable");
+  capsule.lens.tables = capsule.lens.tables.filter((table) =>
+    selectedTableIds.has(table.id),
+  );
+  capsule.lens.evidence = capsule.lens.evidence.filter((evidence) =>
+    selectedTableIds.has(evidence.tableId),
+  );
+  const keptEvidenceIds = new Set(capsule.lens.evidence.map((item) => item.id));
+  for (const table of capsule.lens.tables)
+    for (const row of table.rows)
+      for (const cell of Object.values(row.cells)) {
+        cell.evidenceIds = cell.evidenceIds.filter((id) =>
+          keptEvidenceIds.has(id),
+        );
+        if (
+          cell.selectedEvidenceId !== null &&
+          !keptEvidenceIds.has(cell.selectedEvidenceId)
+        )
+          cell.selectedEvidenceId = null;
+      }
   const groupIds = new Set(
     capsule.workspace.tabs.map((item) => item.groupId).filter(Boolean),
   );

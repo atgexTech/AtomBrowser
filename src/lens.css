@@ -1,0 +1,207 @@
+.lensPanel {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  color: inherit;
+  font-size: 13px;
+}
+.lensPanel input,
+.lensPanel select,
+.lensPanel textarea,
+.lensCaptureCard input,
+.lensCaptureCard select,
+.lensCaptureCard textarea {
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 8px;
+  color: inherit;
+  background: var(--panel);
+}
+.lensPanel textarea {
+  min-height: 58px;
+  resize: vertical;
+}
+.lensPanel button,
+.lensCaptureCard button {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 6px 8px;
+  color: inherit;
+  background: color-mix(in srgb, var(--panel) 76%, #a28cff 24%);
+}
+.lensPanel button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.lensTablePicker,
+.lensTablePicker label,
+.lensInlineForm,
+.lensRenameTable,
+.lensCaptureCard,
+.lensGridTools {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+.lensTablePicker {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+}
+.lensInlineForm {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.lensInlineForm select {
+  grid-column: 1 / -1;
+}
+.lensRenameTable {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+}
+.lensColumns {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.lensColumnDetails {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 5px 7px;
+}
+.lensColumnDetails summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.lensColumnDetails form {
+  margin-top: 7px;
+}
+.lensGridTools {
+  gap: 7px;
+}
+.lensTableScroll {
+  max-width: 100%;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.lensGrid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.lensGrid th,
+.lensGrid td {
+  min-width: 130px;
+  max-width: 260px;
+  padding: 7px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.lensGrid th:first-child,
+.lensGrid td:first-child {
+  position: sticky;
+  left: 0;
+  min-width: 120px;
+  background: var(--panel);
+  z-index: 1;
+}
+.lensGrid th button {
+  width: 100%;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.lensGrid td {
+  display: table-cell;
+}
+.lensGrid td > strong,
+.lensGrid td > small {
+  display: block;
+  margin-bottom: 5px;
+}
+.lensTextButton {
+  margin-top: 4px;
+  padding: 2px 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--cyan) !important;
+  font-size: 11px;
+}
+.lensBadge {
+  color: #b6d5ff;
+}
+.lensDanger {
+  color: #ffc4cf !important;
+  background: color-mix(in srgb, var(--panel) 77%, #7c3443 23%) !important;
+}
+.lensCaptureCard {
+  padding: 10px;
+  border: 1px solid color-mix(in srgb, var(--cyan) 55%, var(--line));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--panel) 80%, #173546 20%);
+}
+.lensCaptureCard > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lensCaptureCard blockquote {
+  margin: 0;
+  padding-left: 9px;
+  border-left: 2px solid var(--cyan);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.lensCaptureCard small,
+.lensEvidenceList small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.lensCaptureCard p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.lensEvidenceList {
+  margin-top: 5px;
+}
+.lensEvidenceList summary {
+  cursor: pointer;
+  color: var(--cyan);
+}
+.lensEvidenceList article {
+  display: grid;
+  gap: 5px;
+  min-height: 0;
+  margin-top: 5px;
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+}
+.lensEvidenceList article.selected {
+  border-color: var(--cyan);
+}
+.lensEvidenceList p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.lensPrivacyNote {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.lensError {
+  padding: 7px;
+  border: 1px solid #884351;
+  border-radius: 7px;
+  color: #ffc4cf;
+}

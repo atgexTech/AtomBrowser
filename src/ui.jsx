@@ -11,6 +11,7 @@ import { ExtensionManager } from "./ExtensionManager";
 import { ExtensionMarketplace } from "./ExtensionMarketplace";
 import { HistoryPage } from "./HistoryPage";
 import { DownloadsPage } from "./DownloadsPage";
+import { LensPanel } from "./LensPanel";
 import { PageError } from "./PageError";
 import { serviceColor } from "./ServiceIcon";
 import { host as shortcutHost } from "./shortcuts.cjs";
@@ -73,6 +74,7 @@ import "./marketplace.css";
 import "./history.css";
 import "./sidebar-style.css";
 import "./downloads.css";
+import "./lens.css";
 
 function accentInk(hex) {
   const channels = hex
@@ -126,6 +128,7 @@ function App() {
   const [capsuleName, setCapsuleName] = useState("");
   const [capsuleTarget, setCapsuleTarget] = useState(null);
   const [capsuleEdit, setCapsuleEdit] = useState(null);
+  const [lensCapture, setLensCapture] = useState(null);
   const [storeBusy, setStoreBusy] = useState(false);
   const [liveUpdate, setLiveUpdate] = useState(null);
   const [shortcutsExpanded, setShortcutsExpanded] = useState(true);
@@ -155,10 +158,25 @@ function App() {
         if (name === "История" || name === "Загрузки") {
           M("");
           act(name === "История" ? "historyPage" : "downloadsPage");
+        } else if (name === "Lens") {
+          M("");
+          Q("Lens");
+          setAiPanel(true);
         } else M(name);
         U(false);
         J("");
         F("");
+      }),
+    [],
+  );
+  useEffect(
+    () =>
+      window.atomFocus?.onLensCapture((payload) => {
+        setLensCapture(payload);
+        Q("Lens");
+        setAiPanel(true);
+        M("");
+        U(false);
       }),
     [],
   );
@@ -173,6 +191,14 @@ function App() {
   function setAiPanel(value) {
     H(value);
     act("settings", { showAiPanel: value });
+  }
+  function openLens() {
+    Q("Lens");
+    setAiPanel(true);
+  }
+  function closeLensCapture(id) {
+    if (id) api.send("lensCaptureCancel", { id }).catch(() => {});
+    setLensCapture(null);
   }
   function resizeSidebar(e) {
     if (dragWidth.current === null) return;
@@ -901,6 +927,9 @@ function App() {
             )}
           </button>
         )}
+        <button title="Открыть Atom Lens" onClick={openLens}>
+          <BookOpen size={18} />
+        </button>
         <button
           className="avatar"
           title="Показать или скрыть AI Workspace"
@@ -1301,16 +1330,23 @@ function App() {
         {panel && (
           <aside className="ai">
             <div className="aititle">
-              <Sparkles size={24} /> <b>AI Workspace</b>
-              <button onClick={() => open("Настройки AI")}>
-                <Pin size={17} />
-              </button>
+              {mode === "Lens" ? (
+                <BookOpen size={24} />
+              ) : (
+                <Sparkles size={24} />
+              )}
+              <b>{mode === "Lens" ? "Atom Lens" : "AI Workspace"}</b>
+              {mode !== "Lens" && (
+                <button onClick={() => open("Настройки AI")}>
+                  <Pin size={17} />
+                </button>
+              )}
               <button onClick={() => setAiPanel(false)}>
                 <X size={19} />
               </button>
             </div>
             <div className="aitabs">
-              {["Чат", "Агент", "Инструменты"].map((x) => (
+              {["Чат", "Агент", "Инструменты", "Lens"].map((x) => (
                 <button
                   key={x}
                   className={mode === x ? "chosen" : ""}
@@ -1320,7 +1356,15 @@ function App() {
                 </button>
               ))}
             </div>
-            {mode === "Чат" ? (
+            {mode === "Lens" ? (
+              <LensPanel
+                workspace={w}
+                act={act}
+                capture={lensCapture}
+                error={error}
+                onCaptureHandled={closeLensCapture}
+              />
+            ) : mode === "Чат" ? (
               <>
                 <ChatControls
                   state={s}
@@ -2098,6 +2142,9 @@ function App() {
                           {item.url}
                           {item.overLimit ? " · превышен лимит Capsule" : ""}
                         </small>
+                        {item.evidenceCount > 0 && (
+                          <small>Доказательств · {item.evidenceCount}</small>
+                        )}
                       </span>
                     </label>
                   ))}

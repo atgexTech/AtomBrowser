@@ -7,6 +7,7 @@ const {
   restoreSnapshot,
 } = require("../src/capsule-workflows.cjs");
 const { validateCapsule } = require("../src/capsule-format.cjs");
+const { addEvidence, addRow, createTable } = require("../src/lens.cjs");
 
 function workspace() {
   return {
@@ -137,4 +138,50 @@ test("over-limit content is unchecked and cannot be selected into a snapshot", (
     () => buildSnapshot(preview, [randomUUID()], { title: "Снимок" }),
     /текущего предпросмотра/i,
   );
+});
+
+test("Capsule preview includes Lens only when its table is selected and keeps evidence links", () => {
+  const source = workspace();
+  const table = createTable(source, "Сравнение цен");
+  const row = addRow(source, table.id, "Модель A");
+  const column = table.columns[0];
+  addEvidence(source, {
+    tableId: table.id,
+    rowId: row.id,
+    columnId: column.id,
+    url: "https://shop.example/item?campaign=summer",
+    pageTitle: "Карточка товара",
+    quote: "59 900 ₽",
+    capturedAt: "2026-12-25T10:00:00.000Z",
+    value: "59 900 ₽",
+  });
+  const preview = createSnapshotPreview(source, []);
+  const item = preview.items.find(
+    (candidate) => candidate.type === "lensTable",
+  );
+  assert.equal(item.evidenceCount, 1);
+  const snapshot = buildSnapshot(preview, [item.id], {
+    title: "Lens snapshot",
+  });
+  assert.equal(validateCapsule(snapshot), snapshot);
+  assert.equal(snapshot.workspace.id, source.id);
+  assert.equal(snapshot.lens.tables.length, 1);
+  assert.equal(snapshot.lens.evidence.length, 1);
+  assert.equal(snapshot.lens.evidence[0].quote, "59 900 ₽");
+  assert.equal(
+    snapshot.lens.tables[0].rows[0].cells[column.id].evidenceIds.length,
+    1,
+  );
+
+  const noLens = buildSnapshot(
+    preview,
+    preview.items
+      .filter(
+        (candidate) =>
+          candidate.type !== "lensTable" && candidate.defaultSelected,
+      )
+      .map((candidate) => candidate.id),
+    { title: "Without Lens" },
+  );
+  assert.deepEqual(noLens.lens, { tables: [], evidence: [] });
 });

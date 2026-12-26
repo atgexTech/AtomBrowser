@@ -22,6 +22,7 @@ const {
   buildSnapshot,
   restoreSnapshot,
 } = require("./capsule-workflows.cjs");
+const lens = require("./lens.cjs");
 if (process.env.ATOM_SMOKE) {
   app.disableHardwareAcceleration();
   const dir = path.join(process.cwd(), ".smoke-data");
@@ -111,6 +112,7 @@ const certificateGrants = new Map();
 const certificateChallenges = new Map();
 const switchImportPreviews = new Map();
 const capsulePreviews = new Map();
+const lensCaptures = new Map();
 function capsuleBelongsTo(owner, capsule) {
   if (!owner || !capsule) return false;
   return (
@@ -1092,6 +1094,65 @@ function ensure(t) {
             t.private,
           ),
       });
+      const selectedText = params.selectionText;
+      const webPage = /^https?:\/\//i.test(t.url);
+      const mainFrame =
+        !params.frame ||
+        params.frame === wc.mainFrame ||
+        (typeof params.frame.processId === "number" &&
+          typeof params.frame.routingId === "number" &&
+          params.frame.processId === wc.mainFrame?.processId &&
+          params.frame.routingId === wc.mainFrame?.routingId);
+      if (webPage && !t.private && mainFrame && selectedText.length <= 10000)
+        items.push({
+          label: "Добавить факт в Lens",
+          click: async () => {
+            try {
+              if (
+                ws() !== owner ||
+                active()?.id !== t.id ||
+                t.private ||
+                views.get(t.id)?.webContents !== wc
+              )
+                throw Error(
+                  "Вкладка или пространство изменились. Выберите текст ещё раз.",
+                );
+              const url = wc.getURL();
+              if (url !== t.url || !/^https?:\/\//i.test(url))
+                throw Error("Страница изменилась. Выберите текст ещё раз.");
+              const currentSelection = await wc.executeJavaScript(
+                "String(window.getSelection?.() || '')",
+                true,
+              );
+              if (currentSelection !== selectedText)
+                throw Error("Выделение изменилось. Выберите текст ещё раз.");
+              const token = randomUUID();
+              const entry = {
+                id: token,
+                workspaceId: owner.id,
+                tabId: t.id,
+                url,
+                pageTitle: String(
+                  wc.getTitle() || t.title || "Без названия",
+                ).slice(0, 500),
+                quote: selectedText,
+                capturedAt: new Date().toISOString(),
+                createdAt: Date.now(),
+              };
+              for (const [captureId, capture] of lensCaptures)
+                if (Date.now() - capture.createdAt > 5 * 60 * 1000)
+                  lensCaptures.delete(captureId);
+              while (lensCaptures.size >= 20)
+                lensCaptures.delete(lensCaptures.keys().next().value);
+              lensCaptures.set(token, entry);
+              win.webContents.send("atom:lens-capture", entry);
+            } catch (error) {
+              win.webContents.send("atom:lens-capture", {
+                error: error.message || "Не удалось сохранить выделение",
+              });
+            }
+          },
+        });
     }
     if (items.length) items.push({ type: "separator" });
     items.push({
@@ -2073,11 +2134,33 @@ async function init() {
           await win.webContents.executeJavaScript(
             "document.querySelector('.dialoghead button')?.click()",
           );
+          await win.webContents.executeJavaScript(
+            "document.querySelector('button[title=\"Открыть Atom Lens\"]')?.click()",
+          );
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          const lensPanelVisible = await win.webContents.executeJavaScript(
+            `({
+              title: document.querySelector('.aititle b')?.textContent || '',
+              panel: !!document.querySelector('.lensPanel'),
+              tab: [...document.querySelectorAll('.aitabs button')].some(button => button.textContent.trim() === 'Lens')
+            })`,
+          );
+          if (
+            lensPanelVisible.title !== "Atom Lens" ||
+            !lensPanelVisible.panel ||
+            !lensPanelVisible.tab
+          )
+            throw Error(
+              "Lens panel is not available in the UI: " +
+                JSON.stringify(lensPanelVisible),
+            );
           const capsuleOwner = ws();
           const capsuleOwnerId = capsuleOwner.id;
           const oldCapsuleTabs = capsuleOwner.tabs;
           const oldCapsuleNotes = capsuleOwner.notes;
           const oldCapsuleRefs = capsuleOwner.capsules;
+          const oldLensTables = capsuleOwner.lensTables;
+          const oldLensEvidence = capsuleOwner.lensEvidence;
           let smokeCapsuleId = null;
           let smokeRestoredId = null;
           const sendSmokeAction = (action, data = {}) =>
@@ -2095,7 +2178,35 @@ async function init() {
             capsuleTab.pinned = true;
             capsuleOwner.tabs = [...capsuleOwner.tabs, capsuleTab];
             capsuleOwner.notes = "Capsule smoke note";
+            const lensTable = await sendSmokeAction("lens", {
+              operation: "tableCreate",
+              name: "Smoke Lens",
+            });
+            const lensColumn = await sendSmokeAction("lens", {
+              operation: "columnAdd",
+              tableId: lensTable.id,
+              column: { name: "Цена", type: "currency", currencyCode: "RUB" },
+            });
+            const lensRow = await sendSmokeAction("lens", {
+              operation: "rowAdd",
+              tableId: lensTable.id,
+              label: "Тестовая модель",
+            });
+            await sendSmokeAction("lens", {
+              operation: "cellSet",
+              tableId: lensTable.id,
+              rowId: lensRow.id,
+              columnId: lensColumn.id,
+              value: "59900",
+              comment: "Smoke value",
+            });
             const preview = await sendSmokeAction("capsulePreview");
+            if (
+              !preview.items.some(
+                (item) => item.type === "lensTable" && item.id === lensTable.id,
+              )
+            )
+              throw Error("Lens table is missing from Capsule preview");
             const selectedIds = preview.items
               .filter((item) => item.defaultSelected)
               .map((item) => item.id);
@@ -2129,9 +2240,15 @@ async function init() {
                   savedTab.group === "Fixture" &&
                   savedTab.pinned,
               ) ||
-              restoredWorkspace.notes !== "Capsule smoke note"
+              restoredWorkspace.notes !== "Capsule smoke note" ||
+              restoredWorkspace.lensTables?.length !== 1 ||
+              restoredWorkspace.lensTables[0].rows[0].cells[
+                restoredWorkspace.lensTables[0].columns.find(
+                  (column) => column.name === "Цена",
+                )?.id
+              ]?.value !== 59900
             )
-              throw Error("Capsule restore did not preserve data safely");
+              throw Error("Capsule restore did not preserve Lens data safely");
             await sendSmokeAction("capsuleDelete", { id: smokeCapsuleId });
             state.current = capsuleOwnerId;
             await sendSmokeAction("capsuleDelete", { id: smokeCapsuleId });
@@ -2141,6 +2258,10 @@ async function init() {
             capsuleOwner.notes = oldCapsuleNotes;
             if (oldCapsuleRefs === undefined) delete capsuleOwner.capsules;
             else capsuleOwner.capsules = oldCapsuleRefs;
+            if (oldLensTables === undefined) delete capsuleOwner.lensTables;
+            else capsuleOwner.lensTables = oldLensTables;
+            if (oldLensEvidence === undefined) delete capsuleOwner.lensEvidence;
+            else capsuleOwner.lensEvidence = oldLensEvidence;
             if (smokeRestoredId) {
               const restoredWorkspace = state.workspaces.find(
                 (workspace) => workspace.id === smokeRestoredId,
@@ -2155,8 +2276,8 @@ async function init() {
           }
           publish();
           server.close();
-          console.log("ATOM_SMOKE_UI_NAVIGATION_PRIVACY_AI_CAPSULE", ok);
-          smokeResult({ status: "passed", capsule: "passed" });
+          console.log("ATOM_SMOKE_UI_NAVIGATION_PRIVACY_AI_LENS_CAPSULE", ok);
+          smokeResult({ status: "passed", capsule: "passed", lens: "passed" });
           app.exit(0);
         } catch (e) {
           console.error(e);
@@ -2803,6 +2924,148 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
       publish();
       return { ok: true, workspaceId: restored.id, name: restored.name };
     }
+    case "lens": {
+      const owner = ws();
+      const hadTables = owner.lensTables !== undefined;
+      const hadEvidence = owner.lensEvidence !== undefined;
+      const previousTables = hadTables
+        ? structuredClone(owner.lensTables)
+        : undefined;
+      const previousEvidence = hadEvidence
+        ? structuredClone(owner.lensEvidence)
+        : undefined;
+      try {
+        let result;
+        switch (d.operation) {
+          case "tableCreate":
+            result = lens.createTable(owner, d.name);
+            break;
+          case "tableRename":
+            result = lens.renameTable(owner, d.tableId, d.name);
+            break;
+          case "tableDelete":
+            result = lens.deleteTable(owner, d.tableId);
+            break;
+          case "columnAdd":
+            result = lens.addColumn(owner, d.tableId, d.column);
+            break;
+          case "columnUpdate":
+            result = lens.updateColumn(owner, d.tableId, d.columnId, d.column);
+            break;
+          case "columnDelete":
+            result = lens.deleteColumn(owner, d.tableId, d.columnId);
+            break;
+          case "rowAdd":
+            result = lens.addRow(owner, d.tableId, d.label);
+            break;
+          case "rowRename":
+            result = lens.renameRow(owner, d.tableId, d.rowId, d.label);
+            break;
+          case "rowDelete":
+            result = lens.deleteRow(owner, d.tableId, d.rowId);
+            break;
+          case "cellSet":
+            result = lens.setManualValue(
+              owner,
+              d.tableId,
+              d.rowId,
+              d.columnId,
+              d.value,
+              d.comment,
+            );
+            break;
+          case "cellComment":
+            result = lens.setComment(
+              owner,
+              d.tableId,
+              d.rowId,
+              d.columnId,
+              d.comment,
+            );
+            break;
+          case "evidenceSelect":
+            result = lens.selectEvidence(
+              owner,
+              d.tableId,
+              d.rowId,
+              d.columnId,
+              d.evidenceId,
+            );
+            break;
+          default:
+            throw Error("Операция Lens не поддерживается");
+        }
+        publish();
+        return result;
+      } catch (error) {
+        if (hadTables) owner.lensTables = previousTables;
+        else delete owner.lensTables;
+        if (hadEvidence) owner.lensEvidence = previousEvidence;
+        else delete owner.lensEvidence;
+        throw error;
+      }
+    }
+    case "lensCaptureCancel":
+      if (typeof d.id === "string") lensCaptures.delete(d.id);
+      return true;
+    case "lensCaptureCommit": {
+      const capture = lensCaptures.get(d.id);
+      const owner = ws();
+      const current = active();
+      const wc = current && views.get(current.id)?.webContents;
+      if (
+        !capture ||
+        Date.now() - capture.createdAt > 5 * 60 * 1000 ||
+        capture.workspaceId !== owner.id ||
+        capture.tabId !== current?.id ||
+        current?.private ||
+        !wc ||
+        wc.isDestroyed() ||
+        wc.getURL() !== capture.url ||
+        wc.getTitle() !== capture.pageTitle
+      ) {
+        lensCaptures.delete(d.id);
+        throw Error("Страница или вкладка изменилась. Выберите текст ещё раз.");
+      }
+      const selectedText = await wc.executeJavaScript(
+        "String(window.getSelection?.() || '')",
+        true,
+      );
+      if (selectedText !== capture.quote) {
+        lensCaptures.delete(d.id);
+        throw Error("Выделение изменилось. Выберите текст ещё раз.");
+      }
+      const hadTables = owner.lensTables !== undefined;
+      const hadEvidence = owner.lensEvidence !== undefined;
+      const previousTables = hadTables
+        ? structuredClone(owner.lensTables)
+        : undefined;
+      const previousEvidence = hadEvidence
+        ? structuredClone(owner.lensEvidence)
+        : undefined;
+      try {
+        const result = lens.addEvidence(owner, {
+          tableId: d.tableId,
+          rowId: d.rowId,
+          columnId: d.columnId,
+          url: capture.url,
+          pageTitle: capture.pageTitle,
+          quote: capture.quote,
+          capturedAt: capture.capturedAt,
+          value: d.value,
+          comment: d.comment,
+        });
+        lensCaptures.delete(d.id);
+        publish();
+        return result;
+      } catch (error) {
+        if (hadTables) owner.lensTables = previousTables;
+        else delete owner.lensTables;
+        if (hadEvidence) owner.lensEvidence = previousEvidence;
+        else delete owner.lensEvidence;
+        throw error;
+      }
+    }
     case "bookmarkImport":
     case "importWorkspace":
     case "switchImportPreview":
@@ -2918,6 +3181,15 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
             text: item.text,
             done: !!item.done,
           })),
+        lensTables: selectedCapsule
+          ? structuredClone(selectedCapsule.lens.tables).map((table) => ({
+              ...table,
+              workspaceId: id,
+            }))
+          : [],
+        lensEvidence: selectedCapsule
+          ? structuredClone(selectedCapsule.lens.evidence)
+          : [],
       };
       const documents = [];
       for (const item of items.filter((entry) => entry.type === "knowledge"))
