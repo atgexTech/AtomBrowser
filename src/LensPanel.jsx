@@ -71,6 +71,7 @@ export function LensPanel({
   const [editingRowId, setEditingRowId] = useState("");
   const [editRowName, setEditRowName] = useState("");
   const [confirmDelete, setConfirmDelete] = useState("");
+  const [exportPreview, setExportPreview] = useState(null);
 
   const table = tables.find((item) => item.id === tableId) || tables[0] || null;
   useEffect(() => {
@@ -228,6 +229,42 @@ export function LensPanel({
     }
   }
 
+  async function beginExport(format) {
+    if (!table) return;
+    const preview = await act("lensExportPreview", {
+      tableId: table.id,
+      format,
+    });
+    if (preview?.id) setExportPreview(preview);
+  }
+
+  async function commitExport(confirmWarnings = false) {
+    if (!exportPreview) return;
+    const result = await act("lensExportCommit", {
+      id: exportPreview.id,
+      records: exportPreview.records,
+      confirmWarnings,
+    });
+    if (result?.requiresConfirmation) {
+      setExportPreview((current) => ({
+        ...current,
+        commitWarnings: result.warnings,
+      }));
+      return;
+    }
+    if (result?.ok) setExportPreview(null);
+  }
+
+  function updateExportRecord(id, patch) {
+    setExportPreview((current) => ({
+      ...current,
+      commitWarnings: null,
+      records: current.records.map((record) =>
+        record.id === id ? { ...record, ...patch } : record,
+      ),
+    }));
+  }
+
   const beginColumnEdit = (column) => {
     setEditingColumn(column.id);
     setEditColumnName(column.name);
@@ -238,6 +275,106 @@ export function LensPanel({
   return (
     <div className="lensPanel">
       {error && <div className="lensError">{error}</div>}
+      {exportPreview && (
+        <section className="lensExportPreview">
+          <div className="lensExportHeading">
+            <strong>
+              Предпросмотр ·{" "}
+              {exportPreview.format === "csv" ? "CSV" : "Markdown"}
+            </strong>
+            <button
+              type="button"
+              onClick={() => {
+                act("lensExportCancel", { id: exportPreview.id });
+                setExportPreview(null);
+              }}
+            >
+              Отмена
+            </button>
+          </div>
+          <p>
+            Проверьте каждое поле, исправьте или исключите строки. Проверка ищет
+            возможные секреты и личные данные, но не гарантирует, что обнаружит
+            все случаи.
+          </p>
+          {exportPreview.warnings.findings.length > 0 && (
+            <div className="lensExportWarning">
+              Возможные чувствительные данные:{" "}
+              {exportPreview.warnings.findings.length} совпадений. Они не скрыты
+              автоматически.
+            </div>
+          )}
+          {exportPreview.warnings.excludedSources > 0 && (
+            <div className="lensExportWarning">
+              Исключено недопустимых адресов:{" "}
+              {exportPreview.warnings.excludedSources}.
+            </div>
+          )}
+          {exportPreview.commitWarnings?.length > 0 && (
+            <div className="lensExportWarning">
+              Возможные совпадения после редактирования:{" "}
+              {exportPreview.commitWarnings
+                .map((item) => `${item.category} · ${item.count}`)
+                .join(", ")}
+              . Подтвердите проверку, если просмотрели эти строки.
+            </div>
+          )}
+          <div className="lensExportRecords">
+            {exportPreview.records.map((record, index) => (
+              <article key={record.id} className="lensExportRecord">
+                <label className="lensExportInclude">
+                  <input
+                    type="checkbox"
+                    checked={record.include}
+                    onChange={(event) =>
+                      updateExportRecord(record.id, {
+                        include: event.target.checked,
+                      })
+                    }
+                  />
+                  Строка {index + 1}
+                </label>
+                {[
+                  ["object", "Объект"],
+                  ["field", "Поле"],
+                  ["value", "Значение"],
+                  ["unit", "Единица"],
+                  ["source", "Источник HTTP(S)"],
+                  ["date", "Дата"],
+                  ["comment", "Комментарий"],
+                  ["quote", "Цитата"],
+                ].map(([key, label]) => (
+                  <label key={key}>
+                    {label}
+                    <textarea
+                      rows={key === "quote" || key === "comment" ? 3 : 1}
+                      maxLength={10000}
+                      value={record[key]}
+                      onChange={(event) =>
+                        updateExportRecord(record.id, {
+                          [key]: event.target.value,
+                        })
+                      }
+                    />
+                  </label>
+                ))}
+              </article>
+            ))}
+            {!exportPreview.records.length && (
+              <p>В таблице нет значений для экспорта.</p>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={!exportPreview.records.some((record) => record.include)}
+            onClick={() => commitExport(!!exportPreview.commitWarnings?.length)}
+          >
+            {exportPreview.commitWarnings?.length
+              ? `Подтвердить и сохранить ${exportPreview.format.toUpperCase()}`
+              : `Сохранить ${exportPreview.format === "csv" ? "CSV UTF-8" : "Markdown"}`}
+          </button>
+        </section>
+      )}
       {capture?.error && (
         <div className="lensCaptureCard">
           <strong>Не удалось добавить выделение</strong>
@@ -280,6 +417,14 @@ export function LensPanel({
               }
             >
               + Таблица
+            </button>
+          </div>
+          <div className="lensExportButtons">
+            <button type="button" onClick={() => beginExport("csv")}>
+              Экспорт CSV UTF-8
+            </button>
+            <button type="button" onClick={() => beginExport("md")}>
+              Экспорт Markdown
             </button>
           </div>
           <form

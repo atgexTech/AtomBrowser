@@ -122,6 +122,10 @@ function App() {
   const [capsules, setCapsules] = useState([]);
   const [capsulePreview, setCapsulePreview] = useState(null);
   const [capsuleSelected, setCapsuleSelected] = useState({});
+  const [capsuleExportConfirmation, setCapsuleExportConfirmation] =
+    useState(null);
+  const [capsuleDraft, setCapsuleDraft] = useState(null);
+  const [savedCapsuleDraft, setSavedCapsuleDraft] = useState(null);
   const [capsuleTitle, setCapsuleTitle] = useState("");
   const [capsuleDescription, setCapsuleDescription] = useState("");
   const [capsuleNextStep, setCapsuleNextStep] = useState("");
@@ -257,6 +261,8 @@ function App() {
   async function startCapsuleSave() {
     const preview = await act("capsulePreview");
     if (!preview) return;
+    setCapsuleExportConfirmation(null);
+    setCapsuleDraft(null);
     setCapsulePreview(preview);
     setCapsuleTitle(preview.defaultName || "Новый снимок");
     setCapsuleDescription("");
@@ -273,7 +279,91 @@ function App() {
       api.send("capsuleCancel", { id: capsulePreview.id }).catch(() => {});
     setCapsulePreview(null);
     setCapsuleSelected({});
+    setCapsuleExportConfirmation(null);
+    setCapsuleDraft(null);
     M("");
+  }
+  async function exportCapsule(format, confirmWarnings = false) {
+    if (!capsulePreview) return;
+    if (!capsuleDraft) {
+      const prepared = await act("capsuleExportDraft", {
+        id: capsulePreview.id,
+        hash: capsulePreview.hash,
+        selectedIds: capsulePreview.items
+          .filter((item) => capsuleSelected[item.id])
+          .map((item) => item.id),
+        title: capsuleTitle,
+        description: capsuleDescription,
+        nextStep: capsuleNextStep,
+      });
+      if (prepared?.draft) {
+        setCapsuleDraft({
+          draft: prepared.draft,
+          draftHash: prepared.draftHash,
+          excludedEvidence: prepared.excludedEvidence || 0,
+        });
+        setCapsuleExportConfirmation(null);
+      }
+      return;
+    }
+    const result = await act("capsuleExport", {
+      id: capsulePreview.id,
+      hash: capsulePreview.hash,
+      draft: capsuleDraft.draft,
+      draftHash: capsuleDraft.draftHash,
+      format,
+      confirmWarnings,
+    });
+    if (result?.requiresConfirmation) {
+      setCapsuleExportConfirmation({ format, warnings: result.warnings });
+      return;
+    }
+    if (result?.ok) {
+      setCapsuleExportConfirmation(null);
+      setCapsuleDraft(null);
+      setCapsulePreview(null);
+      setCapsuleSelected({});
+      M("");
+    }
+  }
+  async function startStoredCapsuleExport(id) {
+    const prepared = await act("capsuleStoredExportDraft", { id });
+    if (prepared?.draft) {
+      setSavedCapsuleDraft(prepared);
+      setCapsuleExportConfirmation(null);
+      M("Экспорт Capsule");
+    }
+  }
+  async function exportStoredCapsule(format, confirmWarnings = false) {
+    if (!savedCapsuleDraft) return;
+    const result = await act("capsuleExport", {
+      id: savedCapsuleDraft.id,
+      hash: savedCapsuleDraft.hash,
+      draft: savedCapsuleDraft.draft,
+      draftHash: savedCapsuleDraft.draftHash,
+      format,
+      confirmWarnings,
+    });
+    if (result?.requiresConfirmation) {
+      setCapsuleExportConfirmation({
+        stored: true,
+        format,
+        warnings: result.warnings,
+      });
+      return;
+    }
+    if (result?.ok) {
+      setSavedCapsuleDraft(null);
+      setCapsuleExportConfirmation(null);
+      M("Capsules");
+    }
+  }
+  function closeStoredCapsuleExport() {
+    if (savedCapsuleDraft)
+      api.send("capsuleCancel", { id: savedCapsuleDraft.id }).catch(() => {});
+    setSavedCapsuleDraft(null);
+    setCapsuleExportConfirmation(null);
+    M("Capsules");
   }
   async function refreshCapsules() {
     const list = await act("capsulesList");
@@ -2067,6 +2157,13 @@ function App() {
                               Переименовать
                             </button>
                             <button
+                              onClick={() =>
+                                startStoredCapsuleExport(capsule.id)
+                              }
+                            >
+                              Экспорт
+                            </button>
+                            <button
                               onClick={() => {
                                 setCapsuleTarget(capsule);
                                 M("Удалить Capsule");
@@ -2087,6 +2184,78 @@ function App() {
                 )}
               </div>
             )}
+            {modal === "Экспорт Capsule" && savedCapsuleDraft && (
+              <div className="capsuleDraftEditor">
+                <p>
+                  Проверьте и отредактируйте поля Capsule v2 JSON. Можно
+                  изменить значения или удалить выбранные элементы; новые ID
+                  добавить нельзя.
+                </p>
+                {savedCapsuleDraft.securityWarnings?.length ? (
+                  <p className="capsuleExportNotice">
+                    Возможные совпадения:{" "}
+                    {savedCapsuleDraft.securityWarnings
+                      .map((item) => `${item.category} · ${item.count}`)
+                      .join(", ")}
+                    . Проверка эвристическая.
+                  </p>
+                ) : (
+                  <p className="capsuleExportNotice">
+                    Известных совпадений не найдено; вручную просмотрите файл.
+                  </p>
+                )}
+                {!!savedCapsuleDraft.excludedEvidence && (
+                  <p className="capsuleExportNotice">
+                    Исключено недопустимых источников Lens:{" "}
+                    {savedCapsuleDraft.excludedEvidence}.
+                  </p>
+                )}
+                <textarea
+                  spellCheck={false}
+                  aria-label="Поля сохранённой Capsule JSON"
+                  value={savedCapsuleDraft.draft}
+                  onChange={(event) => {
+                    setSavedCapsuleDraft((current) => ({
+                      ...current,
+                      draft: event.target.value,
+                    }));
+                    setCapsuleExportConfirmation(null);
+                  }}
+                />
+                {capsuleExportConfirmation?.stored && (
+                  <div className="capsuleSecurityConfirm">
+                    <strong>Подтвердите экспорт</strong>
+                    <p>
+                      Остались возможные совпадения:{" "}
+                      {capsuleExportConfirmation.warnings
+                        .map((item) => `${item.category} · ${item.count}`)
+                        .join(", ")}
+                      .
+                    </p>
+                    <button
+                      onClick={() =>
+                        exportStoredCapsule(
+                          capsuleExportConfirmation.format,
+                          true,
+                        )
+                      }
+                    >
+                      Подтвердить и экспортировать{" "}
+                      {capsuleExportConfirmation.format}
+                    </button>
+                  </div>
+                )}
+                <div className="switchImportActions">
+                  <button onClick={closeStoredCapsuleExport}>Отмена</button>
+                  <button onClick={() => exportStoredCapsule("atom")}>
+                    Экспорт .atom
+                  </button>
+                  <button onClick={() => exportStoredCapsule("html")}>
+                    Экспорт HTML
+                  </button>
+                </div>
+              </div>
+            )}
             {modal === "Сохранить Capsule" && capsulePreview && (
               <div className="switchImportPreview">
                 <p>
@@ -2096,27 +2265,37 @@ function App() {
                 <label>
                   Название
                   <input
+                    disabled={!!capsuleDraft}
                     value={capsuleTitle}
                     maxLength={120}
-                    onChange={(event) => setCapsuleTitle(event.target.value)}
+                    onChange={(event) => {
+                      setCapsuleTitle(event.target.value);
+                      setCapsuleExportConfirmation(null);
+                    }}
                   />
                 </label>
                 <label>
                   Краткое описание
                   <textarea
+                    disabled={!!capsuleDraft}
                     value={capsuleDescription}
                     maxLength={5000}
-                    onChange={(event) =>
-                      setCapsuleDescription(event.target.value)
-                    }
+                    onChange={(event) => {
+                      setCapsuleDescription(event.target.value);
+                      setCapsuleExportConfirmation(null);
+                    }}
                   />
                 </label>
                 <label>
                   Цель или следующий шаг
                   <input
+                    disabled={!!capsuleDraft}
                     value={capsuleNextStep}
                     maxLength={2000}
-                    onChange={(event) => setCapsuleNextStep(event.target.value)}
+                    onChange={(event) => {
+                      setCapsuleNextStep(event.target.value);
+                      setCapsuleExportConfirmation(null);
+                    }}
                   />
                 </label>
                 <div className="list switchImportItems">
@@ -2125,13 +2304,14 @@ function App() {
                       <input
                         type="checkbox"
                         checked={!!capsuleSelected[item.id]}
-                        disabled={item.overLimit}
-                        onChange={(event) =>
+                        disabled={item.overLimit || !!capsuleDraft}
+                        onChange={(event) => {
+                          setCapsuleExportConfirmation(null);
                           setCapsuleSelected((previous) => ({
                             ...previous,
                             [item.id]: event.target.checked,
-                          }))
-                        }
+                          }));
+                        }}
                       />
                       <span>
                         <strong>
@@ -2162,7 +2342,90 @@ function App() {
                     ))}
                   </details>
                 )}
-                <div className="switchImportActions">
+                <div className="capsuleSecurityReview">
+                  <strong>Проверка содержимого</strong>
+                  {capsulePreview.securityWarnings?.length ? (
+                    <p>
+                      Возможные чувствительные данные:{" "}
+                      {capsulePreview.securityWarnings
+                        .map((item) => `${item.category} · ${item.count}`)
+                        .join(", ")}
+                      . Проверка эвристическая и может пропустить секреты.
+                    </p>
+                  ) : (
+                    <p>
+                      Совпадений с известными шаблонами не найдено. Это не
+                      гарантирует отсутствие секретов; просмотрите выбранные
+                      элементы перед экспортом.
+                    </p>
+                  )}
+                </div>
+                {capsuleDraft && (
+                  <section className="capsuleDraftEditor">
+                    <strong>Проверьте и отредактируйте поля экспорта</strong>
+                    <p>
+                      Это Capsule v2 JSON. Можно изменить значения или удалить
+                      выбранные элементы. Добавление новых ID запрещено; перед
+                      сохранением данные повторно проверяются по схеме и
+                      URL-политике.
+                    </p>
+                    {!!capsuleDraft.excludedEvidence && (
+                      <p className="capsuleExportNotice">
+                        Исключено недопустимых источников Lens:{" "}
+                        {capsuleDraft.excludedEvidence}.
+                      </p>
+                    )}
+                    <textarea
+                      spellCheck={false}
+                      aria-label="Поля экспорта Capsule JSON"
+                      value={capsuleDraft.draft}
+                      onChange={(event) => {
+                        setCapsuleDraft((current) => ({
+                          ...current,
+                          draft: event.target.value,
+                        }));
+                        setCapsuleExportConfirmation(null);
+                      }}
+                    />
+                    <div className="switchImportActions">
+                      <button
+                        onClick={() => {
+                          setCapsuleDraft(null);
+                          setCapsuleExportConfirmation(null);
+                        }}
+                      >
+                        Назад к выбору
+                      </button>
+                      <button onClick={() => exportCapsule("atom")}>
+                        Экспорт .atom
+                      </button>
+                      <button onClick={() => exportCapsule("html")}>
+                        Экспорт HTML
+                      </button>
+                    </div>
+                  </section>
+                )}
+                {capsuleExportConfirmation && (
+                  <div className="capsuleSecurityConfirm">
+                    <strong>Подтвердите экспорт</strong>
+                    <p>
+                      Найдены возможные совпадения:{" "}
+                      {capsuleExportConfirmation.warnings
+                        .map((item) => `${item.category} · ${item.count}`)
+                        .join(", ")}
+                      . Проверьте содержимое вручную.
+                    </p>
+                    <button
+                      onClick={() =>
+                        exportCapsule(capsuleExportConfirmation.format, true)
+                      }
+                    >
+                      Подтвердить и экспортировать{" "}
+                      {capsuleExportConfirmation.format}
+                    </button>
+                  </div>
+                )}
+                <div className="switchImportActions" hidden={!!capsuleDraft}>
                   <button onClick={closeCapsulePreview}>Отмена</button>
                   <button
                     disabled={
@@ -2190,7 +2453,33 @@ function App() {
                       }
                     }}
                   >
-                    Сохранить снимок
+                    Сохранить локальный снимок
+                  </button>
+                  <button
+                    disabled={
+                      !capsuleTitle.trim() ||
+                      !capsulePreview.items.some(
+                        (item) => capsuleSelected[item.id],
+                      )
+                    }
+                    onClick={async () => {
+                      await exportCapsule("atom");
+                    }}
+                  >
+                    Экспорт .atom
+                  </button>
+                  <button
+                    disabled={
+                      !capsuleTitle.trim() ||
+                      !capsulePreview.items.some(
+                        (item) => capsuleSelected[item.id],
+                      )
+                    }
+                    onClick={async () => {
+                      await exportCapsule("html");
+                    }}
+                  >
+                    Экспорт HTML
                   </button>
                 </div>
               </div>

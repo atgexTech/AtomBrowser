@@ -23,6 +23,19 @@ const {
   restoreSnapshot,
 } = require("./capsule-workflows.cjs");
 const lens = require("./lens.cjs");
+const {
+  capsuleExportSecurity,
+  renderCapsuleReport,
+  sanitizeTransferCapsule,
+  validateEditedCapsule,
+} = require("./capsule-export.cjs");
+const {
+  cleanRecords,
+  recordsForTable,
+  renderLensCsv,
+  renderLensMarkdown,
+} = require("./lens-export.cjs");
+const { inspectSensitiveText } = require("./export-security.cjs");
 if (process.env.ATOM_SMOKE) {
   app.disableHardwareAcceleration();
   const dir = path.join(process.cwd(), ".smoke-data");
@@ -113,6 +126,38 @@ const certificateChallenges = new Map();
 const switchImportPreviews = new Map();
 const capsulePreviews = new Map();
 const lensCaptures = new Map();
+const lensExportPreviews = new Map();
+
+function lensSourceHash(workspace, tableId) {
+  const table = workspace.lensTables?.find((item) => item.id === tableId);
+  if (!table) throw Error("Таблица Lens не найдена");
+  const tableEvidence = (workspace.lensEvidence || []).filter(
+    (item) => item.tableId === tableId,
+  );
+  return createHash("sha256")
+    .update(JSON.stringify({ table, evidence: tableEvidence }), "utf8")
+    .digest("hex");
+}
+
+function writeExportAtomically(filePath, data) {
+  const temporary = `${filePath}.${randomUUID()}.tmp`;
+  let descriptor;
+  try {
+    descriptor = fs.openSync(temporary, "wx", 0o600);
+    fs.writeFileSync(descriptor, data, "utf8");
+    fs.fsyncSync(descriptor);
+    fs.closeSync(descriptor);
+    descriptor = undefined;
+    fs.renameSync(temporary, filePath);
+  } catch (error) {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+    try {
+      fs.rmSync(temporary, { force: true });
+    } catch {}
+    throw error;
+  }
+}
+
 function capsuleBelongsTo(owner, capsule) {
   if (!owner || !capsule) return false;
   return (
@@ -2161,6 +2206,39 @@ async function init() {
           const oldCapsuleRefs = capsuleOwner.capsules;
           const oldLensTables = capsuleOwner.lensTables;
           const oldLensEvidence = capsuleOwner.lensEvidence;
+          const uiLensTable = await win.webContents.executeJavaScript(
+            "window.atom.send('lens',{operation:'tableCreate',name:'UI Draft Smoke'})",
+          );
+          await win.webContents.executeJavaScript(
+            "document.querySelector('.sidebarHeading .workspace')?.click()",
+          );
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          await win.webContents.executeJavaScript(
+            `[...document.querySelectorAll('.dialog button')].find(button => button.textContent.includes('Capsule этого пространства'))?.click()`,
+          );
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          await win.webContents.executeJavaScript(
+            `[...document.querySelectorAll('.dialog button')].find(button => button.textContent.trim() === 'Сохранить Capsule')?.click()`,
+          );
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          await win.webContents.executeJavaScript(
+            `[...document.querySelectorAll('.switchImportActions button')].find(button => button.textContent.trim() === 'Экспорт .atom')?.click()`,
+          );
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          const capsuleDraftEditorVisible =
+            await win.webContents.executeJavaScript(
+              "!!document.querySelector('.capsuleDraftEditor textarea')",
+            );
+          if (!uiLensTable?.id || !capsuleDraftEditorVisible)
+            throw Error("Capsule field editor is not available in the UI");
+          await win.webContents.executeJavaScript(
+            `[...document.querySelectorAll('.capsuleDraftEditor button')].find(button => button.textContent.includes('Назад к выбору'))?.click()`,
+          );
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          await win.webContents.executeJavaScript(
+            `[...document.querySelectorAll('.switchImportActions button')].find(button => button.textContent.trim() === 'Отмена')?.click()`,
+          );
+          await new Promise((resolve) => setTimeout(resolve, 150));
           let smokeCapsuleId = null;
           let smokeRestoredId = null;
           const sendSmokeAction = (action, data = {}) =>
@@ -2177,7 +2255,7 @@ async function init() {
             capsuleTab.group = "Fixture";
             capsuleTab.pinned = true;
             capsuleOwner.tabs = [...capsuleOwner.tabs, capsuleTab];
-            capsuleOwner.notes = "Capsule smoke note";
+            capsuleOwner.notes = "Capsule smoke note apiKey=smoke-canary";
             const lensTable = await sendSmokeAction("lens", {
               operation: "tableCreate",
               name: "Smoke Lens",
@@ -2198,8 +2276,50 @@ async function init() {
               rowId: lensRow.id,
               columnId: lensColumn.id,
               value: "59900",
-              comment: "Smoke value",
+              comment: "apiKey=smoke-canary",
             });
+            const lensCsvPreview = await sendSmokeAction("lensExportPreview", {
+              tableId: lensTable.id,
+              format: "csv",
+            });
+            let lensCsvExport = await sendSmokeAction("lensExportCommit", {
+              id: lensCsvPreview.id,
+              records: lensCsvPreview.records,
+            });
+            if (lensCsvExport?.requiresConfirmation)
+              lensCsvExport = await sendSmokeAction("lensExportCommit", {
+                id: lensCsvPreview.id,
+                records: lensCsvPreview.records,
+                confirmWarnings: true,
+              });
+            if (
+              !lensCsvExport?.ok ||
+              !/59[\s\u00a0]900/.test(
+                fs.readFileSync(lensCsvExport.path, "utf8"),
+              )
+            )
+              throw Error("Lens CSV export failed");
+            const lensMarkdownPreview = await sendSmokeAction(
+              "lensExportPreview",
+              { tableId: lensTable.id, format: "md" },
+            );
+            let lensMarkdownExport = await sendSmokeAction("lensExportCommit", {
+              id: lensMarkdownPreview.id,
+              records: lensMarkdownPreview.records,
+            });
+            if (lensMarkdownExport?.requiresConfirmation)
+              lensMarkdownExport = await sendSmokeAction("lensExportCommit", {
+                id: lensMarkdownPreview.id,
+                records: lensMarkdownPreview.records,
+                confirmWarnings: true,
+              });
+            if (
+              !lensMarkdownExport?.ok ||
+              !fs
+                .readFileSync(lensMarkdownExport.path, "utf8")
+                .includes("Тестовая модель")
+            )
+              throw Error("Lens Markdown export failed");
             const preview = await sendSmokeAction("capsulePreview");
             if (
               !preview.items.some(
@@ -2223,6 +2343,32 @@ async function init() {
             const listed = await sendSmokeAction("capsulesList");
             if (!listed.some((item) => item.id === smokeCapsuleId))
               throw Error("Saved Capsule was not listed");
+            const storedDraft = await sendSmokeAction(
+              "capsuleStoredExportDraft",
+              { id: smokeCapsuleId },
+            );
+            const storedPayload = {
+              id: storedDraft.id,
+              hash: storedDraft.hash,
+              draft: storedDraft.draft,
+              draftHash: storedDraft.draftHash,
+              format: "atom",
+            };
+            let storedExport = await sendSmokeAction(
+              "capsuleExport",
+              storedPayload,
+            );
+            if (storedExport?.requiresConfirmation)
+              storedExport = await sendSmokeAction("capsuleExport", {
+                ...storedPayload,
+                confirmWarnings: true,
+              });
+            if (
+              !storedExport?.ok ||
+              JSON.parse(fs.readFileSync(storedExport.path, "utf8")).id !==
+                smokeCapsuleId
+            )
+              throw Error("Saved Capsule export failed");
             const restored = await sendSmokeAction("capsuleRestore", {
               id: smokeCapsuleId,
               name: "Smoke restored",
@@ -2240,15 +2386,61 @@ async function init() {
                   savedTab.group === "Fixture" &&
                   savedTab.pinned,
               ) ||
-              restoredWorkspace.notes !== "Capsule smoke note" ||
-              restoredWorkspace.lensTables?.length !== 1 ||
-              restoredWorkspace.lensTables[0].rows[0].cells[
-                restoredWorkspace.lensTables[0].columns.find(
-                  (column) => column.name === "Цена",
-                )?.id
-              ]?.value !== 59900
+              restoredWorkspace.notes !==
+                "Capsule smoke note apiKey=smoke-canary" ||
+              !restoredWorkspace.lensTables?.some(
+                (table) =>
+                  table.name === "Smoke Lens" &&
+                  table.rows[0].cells[
+                    table.columns.find((column) => column.name === "Цена")?.id
+                  ]?.value === 59900,
+              )
             )
               throw Error("Capsule restore did not preserve Lens data safely");
+            state.current = capsuleOwnerId;
+            for (const format of ["atom", "html"]) {
+              const transferPreview = await sendSmokeAction("capsulePreview");
+              const transferDraft = await sendSmokeAction(
+                "capsuleExportDraft",
+                {
+                  id: transferPreview.id,
+                  hash: transferPreview.hash,
+                  selectedIds: transferPreview.items
+                    .filter((item) => item.defaultSelected)
+                    .map((item) => item.id),
+                  title: "Smoke transfer",
+                  description: "Static export smoke",
+                  nextStep: "",
+                },
+              );
+              const exportPayload = {
+                id: transferPreview.id,
+                hash: transferPreview.hash,
+                draft: transferDraft.draft,
+                draftHash: transferDraft.draftHash,
+                format,
+              };
+              let exportResult = await sendSmokeAction(
+                "capsuleExport",
+                exportPayload,
+              );
+              if (exportResult?.requiresConfirmation)
+                exportResult = await sendSmokeAction("capsuleExport", {
+                  ...exportPayload,
+                  confirmWarnings: true,
+                });
+              if (!exportResult?.ok)
+                throw Error(`Capsule ${format} export failed`);
+              const exported = fs.readFileSync(exportResult.path, "utf8");
+              if (
+                format === "atom"
+                  ? JSON.parse(exported).format !== "atom-capsule"
+                  : !exported.includes("default-src 'none'") ||
+                    exported.includes("<script")
+              )
+                throw Error(`Capsule ${format} export was unsafe or invalid`);
+            }
+            state.current = smokeRestoredId;
             await sendSmokeAction("capsuleDelete", { id: smokeCapsuleId });
             state.current = capsuleOwnerId;
             await sendSmokeAction("capsuleDelete", { id: smokeCapsuleId });
@@ -2273,6 +2465,14 @@ async function init() {
             }
             if (smokeCapsuleId)
               new CapsuleStore(app.getPath("userData")).remove(smokeCapsuleId);
+            for (const extension of ["csv", "md", "atom", "html"])
+              fs.rmSync(
+                path.join(
+                  app.getPath("userData"),
+                  `smoke-export-${extension === "csv" || extension === "md" ? "lens" : "capsule"}.${extension}`,
+                ),
+                { force: true },
+              );
           }
           publish();
           server.close();
@@ -2789,11 +2989,176 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
         defaultName: preview.defaultName,
         items: preview.items,
         exclusions: preview.exclusions,
+        securityWarnings: capsuleExportSecurity(preview.capsule),
       };
     }
     case "capsuleCancel":
       if (typeof d.id === "string") capsulePreviews.delete(d.id);
       return true;
+    case "capsuleStoredExportDraft": {
+      const owner = ws();
+      const capsule = new CapsuleStore(app.getPath("userData")).get(d.id);
+      if (!capsuleBelongsTo(owner, capsule))
+        throw Error("Capsule не принадлежит текущему пространству");
+      const transfer = sanitizeTransferCapsule(capsule);
+      const id = randomUUID();
+      const hash = createHash("sha256")
+        .update(
+          JSON.stringify({ id: capsule.id, updatedAt: Date.now() }),
+          "utf8",
+        )
+        .digest("hex");
+      const draft = JSON.stringify(transfer.capsule, null, 2);
+      if (Buffer.byteLength(draft, "utf8") > 10 * 1024 * 1024)
+        throw Error("Capsule превышает лимит 10 MiB");
+      const draftHash = createHash("sha256")
+        .update(draft, "utf8")
+        .digest("hex");
+      const now = Date.now();
+      for (const [previewId, entry] of capsulePreviews)
+        if (now - entry.createdAt > 10 * 60 * 1000)
+          capsulePreviews.delete(previewId);
+      while (capsulePreviews.size >= 10)
+        capsulePreviews.delete(capsulePreviews.keys().next().value);
+      capsulePreviews.set(id, {
+        kind: "stored-export",
+        ownerId: owner.id,
+        createdAt: now,
+        hash,
+        sourceHash: createHash("sha256")
+          .update(JSON.stringify(capsule), "utf8")
+          .digest("hex"),
+        draftBase: structuredClone(transfer.capsule),
+        draftHash,
+        excludedEvidence: transfer.excludedEvidence,
+      });
+      return {
+        id,
+        hash,
+        draft,
+        draftHash,
+        excludedEvidence: transfer.excludedEvidence,
+        securityWarnings: capsuleExportSecurity(transfer.capsule),
+      };
+    }
+    case "capsuleExportDraft": {
+      const entry = capsulePreviews.get(d.id);
+      if (
+        !entry ||
+        Date.now() - entry.createdAt > 10 * 60 * 1000 ||
+        entry.ownerId !== ws().id ||
+        d.hash !== entry.hash
+      ) {
+        capsulePreviews.delete(d.id);
+        throw Error("Предпросмотр экспорта устарел. Откройте его ещё раз.");
+      }
+      if (entry.kind === "stored-export") {
+        const source = new CapsuleStore(app.getPath("userData")).get(
+          entry.draftBase.id,
+        );
+        const sourceHash = createHash("sha256")
+          .update(JSON.stringify(source), "utf8")
+          .digest("hex");
+        if (sourceHash !== entry.sourceHash) {
+          capsulePreviews.delete(d.id);
+          throw Error(
+            "Сохранённая Capsule изменилась. Откройте экспорт заново.",
+          );
+        }
+      }
+      const capsule = buildSnapshot(entry.preview, d.selectedIds, {
+        title: d.title,
+        description: d.description,
+        nextStep: d.nextStep,
+      });
+      const transfer = sanitizeTransferCapsule(capsule);
+      entry.excludedEvidence = transfer.excludedEvidence;
+      const draft = JSON.stringify(capsule, null, 2);
+      if (Buffer.byteLength(draft, "utf8") > 10 * 1024 * 1024)
+        throw Error("Capsule превышает лимит 10 MiB");
+      entry.draftBase = structuredClone(capsule);
+      entry.draftHash = createHash("sha256")
+        .update(draft, "utf8")
+        .digest("hex");
+      entry.confirmedExportHash = null;
+      entry.pendingExportHash = null;
+      return {
+        draft,
+        draftHash: entry.draftHash,
+        excludedEvidence: transfer.excludedEvidence,
+      };
+    }
+    case "capsuleExport": {
+      const entry = capsulePreviews.get(d.id);
+      if (
+        !entry ||
+        Date.now() - entry.createdAt > 10 * 60 * 1000 ||
+        entry.ownerId !== ws().id ||
+        !state.workspaces.some((workspace) => workspace.id === entry.ownerId) ||
+        d.hash !== entry.hash
+      ) {
+        capsulePreviews.delete(d.id);
+        throw Error("Предпросмотр экспорта устарел. Откройте его ещё раз.");
+      }
+      if (!new Set(["atom", "html"]).has(d.format))
+        throw Error("Формат экспорта не поддерживается");
+      if (
+        typeof d.draft !== "string" ||
+        d.draft.length > 10 * 1024 * 1024 ||
+        d.draftHash !== entry.draftHash
+      )
+        throw Error("Предпросмотр экспорта устарел. Откройте его ещё раз.");
+      const capsule = validateEditedCapsule(entry.draftBase, d.draft);
+      const warnings = capsuleExportSecurity(capsule);
+      const contentHash = createHash("sha256")
+        .update(
+          JSON.stringify({
+            draftHash: d.draftHash,
+            editedCapsule: capsule,
+            format: d.format,
+          }),
+          "utf8",
+        )
+        .digest("hex");
+      if (warnings.length && entry.confirmedExportHash !== contentHash) {
+        if (!d.confirmWarnings) {
+          entry.pendingExportHash = contentHash;
+          return { requiresConfirmation: true, warnings };
+        }
+        if (entry.pendingExportHash !== contentHash)
+          throw Error("Состав экспорта изменился. Проверьте его ещё раз.");
+        entry.confirmedExportHash = contentHash;
+        delete entry.pendingExportHash;
+      }
+      const extension = d.format;
+      const pick = process.env.ATOM_SMOKE
+        ? {
+            canceled: false,
+            filePath: path.join(
+              app.getPath("userData"),
+              `smoke-export-capsule.${extension}`,
+            ),
+          }
+        : await dialog.showSaveDialog(win, {
+            defaultPath: `${capsule.title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").slice(0, 100) || "atom-capsule"}.${extension}`,
+            filters: [
+              {
+                name: d.format === "atom" ? "Atom Capsule" : "HTML отчёт",
+                extensions: [extension],
+              },
+            ],
+          });
+      if (pick.canceled) return { ok: false, cancelled: true };
+      const content =
+        d.format === "atom"
+          ? JSON.stringify(capsule, null, 2)
+          : renderCapsuleReport(capsule);
+      if (Buffer.byteLength(content, "utf8") > 10 * 1024 * 1024)
+        throw Error("Файл экспорта превышает 10 MiB");
+      writeExportAtomically(pick.filePath, content);
+      capsulePreviews.delete(d.id);
+      return { ok: true, path: pick.filePath, format: d.format };
+    }
     case "capsuleSave": {
       const entry = capsulePreviews.get(d.id);
       if (
@@ -3004,6 +3369,132 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
         else delete owner.lensEvidence;
         throw error;
       }
+    }
+    case "lensExportPreview": {
+      const owner = ws();
+      if (!new Set(["csv", "md"]).has(d.format))
+        throw Error("Формат экспорта не поддерживается");
+      const preview = recordsForTable(owner, d.tableId);
+      const id = randomUUID();
+      const now = Date.now();
+      for (const [previewId, entry] of lensExportPreviews)
+        if (now - entry.createdAt > 10 * 60 * 1000)
+          lensExportPreviews.delete(previewId);
+      while (lensExportPreviews.size >= 10)
+        lensExportPreviews.delete(lensExportPreviews.keys().next().value);
+      lensExportPreviews.set(id, {
+        ownerId: owner.id,
+        tableId: d.tableId,
+        format: d.format,
+        tableName: owner.lensTables.find((item) => item.id === d.tableId).name,
+        sourceHash: lensSourceHash(owner, d.tableId),
+        records: preview.records,
+        warnings: preview.warnings,
+        createdAt: now,
+      });
+      return {
+        id,
+        format: d.format,
+        tableName: owner.lensTables.find((item) => item.id === d.tableId).name,
+        records: preview.records,
+        warnings: preview.warnings,
+      };
+    }
+    case "lensExportCancel":
+      if (typeof d.id === "string") lensExportPreviews.delete(d.id);
+      return true;
+    case "lensExportCommit": {
+      const entry = lensExportPreviews.get(d.id);
+      const owner = ws();
+      if (
+        !entry ||
+        Date.now() - entry.createdAt > 10 * 60 * 1000 ||
+        entry.ownerId !== owner.id ||
+        lensSourceHash(owner, entry.tableId) !== entry.sourceHash
+      ) {
+        lensExportPreviews.delete(d.id);
+        throw Error(
+          "Таблица изменилась. Откройте предпросмотр экспорта ещё раз.",
+        );
+      }
+      const allowedIds = new Set(entry.records.map((record) => record.id));
+      const records = cleanRecords(d.records, allowedIds);
+      if (!records.length) throw Error("Выберите хотя бы одну строку экспорта");
+      const findingCounts = new Map();
+      for (const record of records)
+        for (const value of [
+          record.object,
+          record.field,
+          record.value,
+          record.unit,
+          record.source,
+          record.date,
+          record.comment,
+          record.quote,
+        ])
+          for (const finding of inspectSensitiveText(value).findings)
+            findingCounts.set(
+              finding.category,
+              (findingCounts.get(finding.category) || 0) + finding.count,
+            );
+      const inspection = {
+        hasPotentialSecrets: findingCounts.size > 0,
+        findings: [...findingCounts].map(([category, count]) => ({
+          category,
+          count,
+        })),
+      };
+      const contentHash = createHash("sha256")
+        .update(JSON.stringify(records), "utf8")
+        .digest("hex");
+      if (
+        inspection.hasPotentialSecrets &&
+        entry.confirmedRecordsHash !== contentHash
+      ) {
+        if (!d.confirmWarnings) {
+          entry.pendingRecordsHash = contentHash;
+          return {
+            requiresConfirmation: true,
+            warnings: inspection.findings,
+          };
+        }
+        if (entry.pendingRecordsHash !== contentHash)
+          throw Error("Состав экспорта изменился. Проверьте его ещё раз.");
+        entry.confirmedRecordsHash = contentHash;
+        delete entry.pendingRecordsHash;
+      }
+      const extension = entry.format === "csv" ? "csv" : "md";
+      const safeName = entry.tableName
+        .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-")
+        .replace(/[. ]+$/g, "")
+        .slice(0, 100);
+      const pick = process.env.ATOM_SMOKE
+        ? {
+            canceled: false,
+            filePath: path.join(
+              app.getPath("userData"),
+              `smoke-export-lens.${extension}`,
+            ),
+          }
+        : await dialog.showSaveDialog(win, {
+            defaultPath: `${safeName || "atom-lens"}.${extension}`,
+            filters: [
+              {
+                name: entry.format === "csv" ? "CSV UTF-8" : "Markdown",
+                extensions: [extension],
+              },
+            ],
+          });
+      if (pick.canceled) return { ok: false, cancelled: true };
+      const content =
+        entry.format === "csv"
+          ? renderLensCsv(records)
+          : renderLensMarkdown(entry.tableName, records);
+      if (Buffer.byteLength(content, "utf8") > 10 * 1024 * 1024)
+        throw Error("Файл экспорта превышает 10 MiB");
+      writeExportAtomically(pick.filePath, content);
+      lensExportPreviews.delete(d.id);
+      return { ok: true, path: pick.filePath, count: records.length };
     }
     case "lensCaptureCancel":
       if (typeof d.id === "string") lensCaptures.delete(d.id);

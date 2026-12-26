@@ -769,6 +769,53 @@ footer {
 .switchImportActions {
   justify-content: flex-end;
 }
+.capsuleSecurityReview {
+  display: grid;
+  gap: 4px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 80%, #173546 20%);
+}
+.capsuleSecurityReview p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.capsuleSecurityConfirm {
+  display: grid;
+  gap: 6px;
+  padding: 9px 10px;
+  border: 1px solid #916b31;
+  border-radius: 8px;
+  color: #ffe2aa;
+  background: color-mix(in srgb, var(--panel) 80%, #46371e 20%);
+}
+.capsuleSecurityConfirm p {
+  margin: 0;
+  font-size: 12px;
+}
+.capsuleDraftEditor {
+  display: grid;
+  gap: 8px;
+}
+.capsuleDraftEditor p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.capsuleDraftEditor .capsuleExportNotice {
+  color: #ffe2aa;
+}
+.capsuleDraftEditor textarea {
+  min-height: 38vh;
+  font:
+    12px/1.45 ui-monospace,
+    Consolas,
+    monospace;
+  overflow-wrap: normal;
+  white-space: pre;
+}
 .dialoghead {
   justify-content: space-between;
 }

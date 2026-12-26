@@ -104,7 +104,7 @@ test("HTML and Markdown escaping keep imported text inert", () => {
   assert.equal(markdownCell("a|b\nc\\d"), "a\\|b<br>c\\\\d");
   assert.equal(
     markdownCell("<script>alert(1)</script>"),
-    "&lt;script&gt;alert(1)&lt;/script&gt;",
+    "&lt;script&gt;alert\\(1\\)&lt;/script&gt;",
   );
 });
 
@@ -126,4 +126,23 @@ test("static HTML report has a restrictive CSP and contains no active external c
     html,
     /token=hidden|<script|<iframe|<img\b|\bfetch\s*\(/i,
   );
+});
+
+test("static HTML renders escaped data tables", () => {
+  const html = renderStaticHtml({
+    title: "Исследование",
+    sections: [
+      {
+        heading: "Сравнение",
+        text: "",
+        table: {
+          columns: ["Модель", "Цена"],
+          rows: [["<script>alert(1)</script>", "59 900 ₽"]],
+        },
+      },
+    ],
+  });
+  assert.match(html, /<table>/);
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<script\b/i);
 });

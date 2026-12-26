@@ -16,7 +16,7 @@
 - A quote is stored exactly as selected, including whitespace. The value is entered separately and is not inferred by AI.
 - Lens data is stored in the workspace's local state. Capsule files are local JSON and are not encrypted.
 - Current limits: 100 tables per workspace, 50 columns per table, 1,000 rows per table, 10,000 source records per workspace, and 100 sources per cell. Text values are limited to 10,000 characters; comments to 5,000.
-- CSV and Markdown exports are handled by AB-06.
+- CSV and Markdown exports are implemented in AB-06. They open an editable field-by-field preview before saving.
 
 ## Verification
 

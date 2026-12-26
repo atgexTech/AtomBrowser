@@ -205,3 +205,65 @@
   border-radius: 7px;
   color: #ffc4cf;
 }
+.lensExportButtons {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.lensExportPreview {
+  display: grid;
+  gap: 8px;
+  padding: 9px;
+  border: 1px solid color-mix(in srgb, var(--cyan) 55%, var(--line));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--panel) 80%, #173546 20%);
+}
+.lensExportPreview > p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.lensExportHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lensExportWarning {
+  padding: 7px;
+  border: 1px solid #916b31;
+  border-radius: 7px;
+  color: #ffe2aa;
+  font-size: 11px;
+}
+.lensExportRecords {
+  display: grid;
+  gap: 7px;
+  max-height: 48vh;
+  overflow: auto;
+}
+.lensExportRecord {
+  display: grid;
+  gap: 6px;
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.lensExportRecord > label:not(.lensExportInclude) {
+  display: grid;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.lensExportRecord textarea {
+  font-size: 12px;
+}
+.lensExportInclude {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--cyan);
+}
+.lensExportInclude input {
+  width: auto;
+}

@@ -98,6 +98,7 @@ function markdownCell(value) {
     .replace(/>/g, "&gt;")
     .replace(/\\/g, "\\\\")
     .replace(/\|/g, "\\|")
+    .replace(/([`*_{}\[\]()!])/g, "\\$1")
     .replace(/\r\n|\r|\n/g, "<br>");
 }
 
@@ -157,13 +158,34 @@ function renderStaticHtml({
       if (
         !section ||
         typeof section.heading !== "string" ||
-        typeof section.text !== "string"
+        (section.text !== undefined && typeof section.text !== "string") ||
+        (section.table !== undefined &&
+          (!section.table ||
+            !Array.isArray(section.table.columns) ||
+            !Array.isArray(section.table.rows) ||
+            section.table.columns.length > 100 ||
+            section.table.rows.length > 1000 ||
+            section.table.columns.some(
+              (column) => typeof column !== "string",
+            ) ||
+            section.table.rows.some(
+              (row) =>
+                !Array.isArray(row) ||
+                row.length !== section.table.columns.length ||
+                row.some((value) => typeof value !== "string"),
+            )))
       )
         throw new CapsuleFormatError(
           "INVALID_INPUT",
           "Некорректный раздел отчёта",
         );
-      return `<section><h2>${escapeHtml(section.heading)}</h2><p>${escapeHtml(section.text).replace(/\r\n|\r|\n/g, "<br>")}</p></section>`;
+      const text = section.text
+        ? `<p>${escapeHtml(section.text).replace(/\r\n|\r|\n/g, "<br>")}</p>`
+        : "";
+      const table = section.table
+        ? `<div class="table-scroll"><table><thead><tr>${section.table.columns.map((column) => `<th>${escapeHtml(column)}</th>`).join("")}</tr></thead><tbody>${section.table.rows.map((row) => `<tr>${row.map((value) => `<td>${escapeHtml(value)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`
+        : "";
+      return `<section><h2>${escapeHtml(section.heading)}</h2>${text}${table}</section>`;
     })
     .join("\n");
 
@@ -187,7 +209,7 @@ function renderStaticHtml({
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>${escapeHtml(title)}</title>
-<style>body{font:16px/1.55 system-ui,sans-serif;max-width:900px;margin:2rem auto;padding:0 1.25rem;color:#1c2330}h1,h2{line-height:1.2}section{margin:1.5rem 0}a{color:#1769aa;overflow-wrap:anywhere}footer{margin-top:3rem;color:#687386;font-size:.85rem}</style>
+<style>body{font:16px/1.55 system-ui,sans-serif;max-width:900px;margin:2rem auto;padding:0 1.25rem;color:#1c2330}h1,h2{line-height:1.2}section{margin:1.5rem 0}.table-scroll{overflow:auto}table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{border:1px solid #cbd2dc;padding:.45rem;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#edf1f6}a{color:#1769aa;overflow-wrap:anywhere}footer{margin-top:3rem;color:#687386;font-size:.85rem}</style>
 </head>
 <body>
 <main>
