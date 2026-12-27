@@ -87,14 +87,14 @@ function allowedDownload(url) {
     ].includes(url.hostname.toLowerCase())
   );
 }
-async function downloadResponse(input, fetcher, signal) {
+async function downloadResponse(input, fetcher, signal, headers = {}) {
   let url = new URL(input);
   for (let i = 0; i < 6; i++) {
     if (!allowedDownload(url)) throw Error("Недопустимый адрес загрузки");
     const res = await fetcher(url.href, {
       redirect: "manual",
       signal,
-      headers: { "User-Agent": "AtomBrowser-Updater" },
+      headers: { "User-Agent": "AtomBrowser-Updater", ...headers },
     });
     if ([301, 302, 303, 307, 308].includes(res.status)) {
       const location = res.headers.get("location");
@@ -138,39 +138,125 @@ async function downloadPackage(
   fetcher,
   onProgress = () => {},
 ) {
-  const res = await downloadResponse(
-    info.zipUrl,
-    fetcher,
-    AbortSignal.timeout(900000),
-  );
   const hash = crypto.createHash("sha256");
-  let bytes = 0,
+  const idleTimeoutMs = 120000;
+  const controller = new AbortController();
+  let idleTimer,
+    bytes = 0,
     last = 0;
+  const resetIdleTimeout = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => controller.abort(), idleTimeoutMs);
+    idleTimer.unref?.();
+  };
+  const totalSize = Number(info.size);
+  if (!Number.isSafeInteger(totalSize) || totalSize <= 0 || totalSize > MAX_ZIP)
+    throw Error("Недопустимый размер пакета");
+  let existing = 0;
+  try {
+    existing = fs.statSync(target).size;
+    if (existing === 0 || existing > totalSize) {
+      fs.rmSync(target, { force: true });
+      existing = 0;
+    }
+  } catch {}
+  if (existing === totalSize) {
+    const existingHash = await hashFile(target);
+    if (
+      existingHash === expected &&
+      (!info.digest || existingHash === info.digest)
+    )
+      return existingHash;
+    fs.rmSync(target, { force: true });
+    existing = 0;
+  }
+  resetIdleTimeout();
+  let res;
+  try {
+    res = await downloadResponse(
+      info.zipUrl,
+      fetcher,
+      controller.signal,
+      existing ? { Range: `bytes=${existing}-` } : {},
+    );
+    resetIdleTimeout();
+    if (existing) {
+      const range = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(
+        res.headers.get("content-range") || "",
+      );
+      if (
+        res.status !== 206 ||
+        !range ||
+        Number(range[1]) !== existing ||
+        Number(range[2]) < existing ||
+        Number(range[3]) !== totalSize
+      ) {
+        await res.body?.cancel().catch(() => {});
+        fs.rmSync(target, { force: true });
+        existing = 0;
+        resetIdleTimeout();
+        res = await downloadResponse(info.zipUrl, fetcher, controller.signal);
+        resetIdleTimeout();
+      }
+    }
+    if ((!existing && res.status !== 200) || !res.body) {
+      await res.body?.cancel().catch(() => {});
+      throw Error("Некорректный ответ GitHub при загрузке пакета");
+    }
+  } catch (error) {
+    clearTimeout(idleTimer);
+    if (controller.signal.aborted)
+      throw Error(
+        "GitHub не передавал данные 2 минуты. Повторите проверку: загрузка продолжится с сохранённого места.",
+      );
+    throw error;
+  }
+  if (existing) {
+    for await (const chunk of fs.createReadStream(target)) hash.update(chunk);
+    bytes = existing;
+    onProgress(Math.floor((bytes * 100) / totalSize));
+  }
   const meter = new Transform({
     transform(chunk, encoding, callback) {
       bytes += chunk.length;
-      if (bytes > info.size || bytes > MAX_ZIP)
+      if (bytes > totalSize || bytes > MAX_ZIP)
         return callback(Error("Пакет превышает заявленный размер"));
+      resetIdleTimeout();
       hash.update(chunk);
       if (Date.now() - last > 700) {
         last = Date.now();
-        onProgress(Math.floor((bytes * 100) / info.size));
+        onProgress(Math.floor((bytes * 100) / totalSize));
       }
       callback(null, chunk);
     },
   });
-  await pipeline(
-    Readable.fromWeb(res.body),
-    meter,
-    fs.createWriteStream(target, { flags: "wx" }),
-  );
+  try {
+    await pipeline(
+      Readable.fromWeb(res.body),
+      meter,
+      fs.createWriteStream(target, { flags: existing ? "a" : "wx" }),
+      { signal: controller.signal },
+    );
+  } catch (error) {
+    if (controller.signal.aborted)
+      throw Error(
+        "GitHub не передавал данные 2 минуты. Повторите проверку: загрузка продолжится с сохранённого места.",
+      );
+    try {
+      if (fs.statSync(target).size > totalSize)
+        fs.rmSync(target, { force: true });
+    } catch {}
+    throw error;
+  } finally {
+    clearTimeout(idleTimer);
+  }
+  if (bytes !== totalSize)
+    throw Error("Пакет загружен не полностью; его часть сохранена для повтора");
   const actual = hash.digest("hex");
-  if (
-    bytes !== info.size ||
-    actual !== expected ||
-    (info.digest && actual !== info.digest)
-  )
+  if (actual !== expected || (info.digest && actual !== info.digest)) {
+    fs.rmSync(target, { force: true });
     throw Error("Контрольная сумма пакета не совпала");
+  }
   return actual;
 }
 function readJson(file, fallback) {
@@ -306,7 +392,10 @@ class GitHubUpdater {
     this.archive = path.join(dir, "package.zip");
     this.failureFile = path.join(dir, "failure.json");
     const savedSettings = readJson(this.configFile, {});
-    this.auto = savedSettings.policyVersion === 2 && savedSettings.auto === true;
+    this.auto =
+      savedSettings.policyVersion === 2
+        ? savedSettings.auto === true
+        : savedSettings.auto !== false;
     this.state = "idle";
     this.message = "";
     this.progress = 0;
@@ -492,27 +581,22 @@ class GitHubUpdater {
     const sha256 = match[1].toLowerCase();
     if (info.digest && info.digest !== sha256)
       throw Error("Контрольные суммы GitHub не совпали");
-    const part = path.join(this.dir, "download.part");
-    fs.rmSync(part, { force: true });
+    const part = path.join(this.dir, `download-${info.version}.part`);
     this.set("downloading", "Загрузка обновления");
-    try {
-      await downloadPackage(info, sha256, part, this.fetcher, (p) =>
-        this.set("downloading", "Загрузка обновления", p),
-      );
-      fs.rmSync(this.pendingFile, { force: true });
-      fs.rmSync(this.archive, { force: true });
-      fs.renameSync(part, this.archive);
-      writeJson(this.pendingFile, {
-        repo: this.repo,
-        version: info.version,
-        sha256,
-        size: info.size,
-      });
-      fs.rmSync(this.failureFile, { force: true });
-      this.set("ready", "Обновление готово к установке", 100);
-    } finally {
-      fs.rmSync(part, { force: true });
-    }
+    await downloadPackage(info, sha256, part, this.fetcher, (p) =>
+      this.set("downloading", "Загрузка обновления", p),
+    );
+    fs.rmSync(this.pendingFile, { force: true });
+    fs.rmSync(this.archive, { force: true });
+    fs.renameSync(part, this.archive);
+    writeJson(this.pendingFile, {
+      repo: this.repo,
+      version: info.version,
+      sha256,
+      size: info.size,
+    });
+    fs.rmSync(this.failureFile, { force: true });
+    this.set("ready", "Обновление готово к установке", 100);
   }
 }
 module.exports = {

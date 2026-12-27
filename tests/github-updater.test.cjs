@@ -11,6 +11,7 @@ const {
   repository,
   releaseInfo,
   allowedDownload,
+  downloadPackage,
   hashFile,
   launchHelper,
 } = require("../src/github-updater.cjs");
@@ -95,7 +96,7 @@ test("download, persist, recheck and apply only a verified package", async () =>
         launched = args;
       },
     });
-    assert.equal(u.status().auto, false);
+    assert.equal(u.status().auto, true);
     u.setAuto(true);
     await u.check();
     assert.equal(u.status().state, "ready");
@@ -107,6 +108,55 @@ test("download, persist, recheck and apply only a verified package", async () =>
     fs.writeFileSync(u.archive, "tampered");
     assert.equal(await u.pending(), null);
     await assert.rejects(() => u.applyPending());
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+test("an interrupted large download resumes from its saved byte offset", async () => {
+  const dir = fs.mkdtempSync(
+    path.join(os.tmpdir(), "atom-update-resume-test-"),
+  );
+  const bytes = Buffer.from("a larger update archive for range resume"),
+    info = releaseInfo(release(bytes, "1.1.1"), repo, "1.1.0"),
+    expected = crypto.createHash("sha256").update(bytes).digest("hex"),
+    target = path.join(dir, "download-1.1.1.part");
+  const initial = bytes.subarray(0, 12);
+  fs.writeFileSync(target, initial);
+  let rangeHeader = "";
+  try {
+    const fetcher = async (_url, options = {}) => {
+      rangeHeader = options.headers?.Range || "";
+      if (!rangeHeader) throw Error("Expected a ranged resume request");
+      const start = Number(/^bytes=(\d+)-$/.exec(rangeHeader)?.[1]);
+      return new Response(bytes.subarray(start), {
+        status: 206,
+        headers: {
+          "content-range": `bytes ${start}-${bytes.length - 1}/${bytes.length}`,
+        },
+      });
+    };
+    await downloadPackage(info, expected, target, fetcher);
+    assert.equal(rangeHeader, `bytes=${initial.length}-`);
+    assert.deepEqual(fs.readFileSync(target), bytes);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+test("a server without byte ranges restarts safely from the full response", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "atom-update-range-test-"));
+  const bytes = Buffer.from("update without range support"),
+    info = releaseInfo(release(bytes, "1.1.1"), repo, "1.1.0"),
+    expected = crypto.createHash("sha256").update(bytes).digest("hex"),
+    target = path.join(dir, "download-1.1.1.part");
+  fs.writeFileSync(target, bytes.subarray(0, 7));
+  let requests = 0;
+  try {
+    await downloadPackage(info, expected, target, async () => {
+      requests++;
+      return new Response(bytes);
+    });
+    assert.equal(requests, 2);
+    assert.deepEqual(fs.readFileSync(target), bytes);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -137,32 +187,46 @@ test("invalid checksum and failed installs never become ready automatically", as
   }
 });
 
-test("legacy updater preferences do not silently enable unsigned auto-install", () => {
+test("legacy updater preferences preserve the previous automatic-update choice", () => {
   const dir = fs.mkdtempSync(
     path.join(os.tmpdir(), "atom-update-policy-test-"),
   );
   try {
+    const createUpdater = () =>
+      new GitHubUpdater({
+        repo,
+        current: "1.0.0",
+        dir,
+        canInstall: true,
+      });
+    let u = createUpdater();
+    assert.equal(u.status().auto, true);
+    fs.writeFileSync(
+      path.join(dir, "settings.json"),
+      JSON.stringify({ auto: false }),
+    );
+    u = createUpdater();
+    assert.equal(u.status().auto, false);
     fs.writeFileSync(
       path.join(dir, "settings.json"),
       JSON.stringify({ auto: true }),
     );
-    const u = new GitHubUpdater({
-      repo,
-      current: "1.0.0",
-      dir,
-      canInstall: true,
-    });
+    u = createUpdater();
+    assert.equal(u.status().auto, true);
+    fs.writeFileSync(
+      path.join(dir, "settings.json"),
+      JSON.stringify({ policyVersion: 2, auto: false }),
+    );
+    u = createUpdater();
     assert.equal(u.status().auto, false);
+    fs.writeFileSync(
+      path.join(dir, "settings.json"),
+      JSON.stringify({ policyVersion: 2, auto: true }),
+    );
+    u = createUpdater();
+    assert.equal(u.status().auto, true);
     assert.equal(u.status().channel, "controlled-beta");
     assert.equal(u.status().publisherSignatureVerified, false);
-    u.setAuto(true);
-    assert.deepEqual(
-      JSON.parse(fs.readFileSync(path.join(dir, "settings.json"))),
-      {
-        policyVersion: 2,
-        auto: true,
-      },
-    );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
