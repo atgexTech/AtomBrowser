@@ -1,13 +1,25 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const {
   createSnapshotPreview,
   buildSnapshot,
   restoreSnapshot,
 } = require("../src/capsule-workflows.cjs");
-const { validateCapsule } = require("../src/capsule-format.cjs");
-const { addEvidence, addRow, createTable } = require("../src/lens.cjs");
+const {
+  CapsuleStore,
+  parseAtomBytes,
+  validateCapsule,
+} = require("../src/capsule-format.cjs");
+const {
+  addColumn,
+  addEvidence,
+  addRow,
+  createTable,
+} = require("../src/lens.cjs");
 
 function workspace() {
   return {
@@ -121,6 +133,84 @@ test("snapshot preserves selected content and restores into a fresh deferred wor
   assert.equal(restored.lensTables[0].id, tableId);
   assert.equal(restored.lensTables[0].workspaceId, restored.id);
   assert.deepEqual(restored.lensEvidence, []);
+});
+
+test("QA-02 offline round-trip keeps 20 deferred tabs and 100 linked Lens facts", () => {
+  const source = workspace();
+  source.tabs = Array.from({ length: 20 }, (_, index) => ({
+    id: randomUUID(),
+    url: `https://research-${index}.com/item/${index}?tracking=removed`,
+    title: `Источник ${index + 1}`,
+    group: index < 10 ? "Первая группа" : "Вторая группа",
+    pinned: index === 0,
+  }));
+  source.importedNotes = [
+    { id: randomUUID(), title: "Итог", text: "Сверить 3 варианта" },
+  ];
+  source.tasks = [
+    { id: randomUUID(), text: "Проверить поставку", done: false },
+  ];
+  const table = createTable(source, "Синтетическое сравнение");
+  const price = addColumn(source, table.id, {
+    name: "Цена",
+    type: "currency",
+    currencyCode: "USD",
+  });
+  for (let index = 0; index < 100; index++) {
+    const row = addRow(source, table.id, `Объект ${index + 1}`);
+    addEvidence(source, {
+      tableId: table.id,
+      rowId: row.id,
+      columnId: price.id,
+      url: `https://research-${index % 20}.com/item/${index}`,
+      pageTitle: `Синтетический источник ${index + 1}`,
+      quote: `Synthetic price ${100 + index}`,
+      capturedAt: "2026-01-01T00:00:00.000Z",
+      value: 100 + index,
+    });
+  }
+  const preview = createSnapshotPreview(source, []);
+  const capsule = buildSnapshot(
+    preview,
+    preview.items.map((item) => item.id),
+    { title: "QA-02 round-trip", nextStep: "Проверить связи" },
+  );
+  const directory = fs.mkdtempSync(
+    path.join(os.tmpdir(), "atom-qa-roundtrip-"),
+  );
+  let factoryCalls = 0;
+  try {
+    const store = new CapsuleStore(directory);
+    store.write(capsule);
+    const imported = parseAtomBytes(
+      fs.readFileSync(store.fileFor(capsule.id)),
+    ).capsule;
+    const restored = restoreSnapshot(imported, "Импорт QA-02", {
+      tabFactory: (url) => {
+        factoryCalls++;
+        return { id: randomUUID(), url, title: "" };
+      },
+    });
+    assert.equal(factoryCalls, 21);
+    assert.equal(restored.tabs.length, 21);
+    assert.equal(restored.tabs[0].url, "atom://new");
+    assert.equal(
+      restored.tabs.slice(1).every((item) => item.deferred),
+      true,
+    );
+    assert.equal(restored.lensTables[0].rows.length, 100);
+    assert.equal(restored.lensEvidence.length, 100);
+    for (const evidence of restored.lensEvidence) {
+      const row = restored.lensTables[0].rows.find(
+        (item) => item.id === evidence.rowId,
+      );
+      assert.ok(row.cells[evidence.columnId].evidenceIds.includes(evidence.id));
+    }
+    assert.equal(restored.importedNotes[0].text, "Сверить 3 варианта");
+    assert.equal(restored.tasks[0].text, "Проверить поставку");
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("over-limit content is unchecked and cannot be selected into a snapshot", () => {

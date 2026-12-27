@@ -2,9 +2,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
+const { releaseRoot } = require("./package-windows.cjs");
 const root = path.resolve(__dirname, "..");
 const { version } = require("../package.json");
-const app = path.join(root, "release", `AtomBrowser-${version}-win-x64`);
+const outputRoot = releaseRoot(root);
+const app = path.join(outputRoot, `AtomBrowser-${version}-win-x64`);
 if (process.platform !== "win32" || process.arch !== "x64")
   throw Error("Windows x64 required");
 if (!fs.existsSync(path.join(app, "Atom Browser.exe")))
@@ -13,6 +15,23 @@ const cli = path.join(
   path.dirname(require.resolve("electron-builder/package.json")),
   "cli.js",
 );
+let configPath = path.join(root, "electron-builder.yml");
+if (outputRoot !== path.join(root, "release")) {
+  const relativeInstallers = path
+    .relative(root, path.join(outputRoot, "installers"))
+    .replaceAll("\\", "/");
+  const customConfig = fs
+    .readFileSync(configPath, "utf8")
+    .replace(
+      /^directories:\r?\n  output: release\/installers$/m,
+      `directories:\n  output: ${relativeInstallers}`,
+    );
+  if (!customConfig.includes(`output: ${relativeInstallers}`))
+    throw Error("Could not set isolated installer output directory");
+  fs.mkdirSync(outputRoot, { recursive: true });
+  configPath = path.join(outputRoot, "electron-builder.yml");
+  fs.writeFileSync(configPath, customConfig);
+}
 execFileSync(
   process.execPath,
   [
@@ -23,7 +42,7 @@ execFileSync(
     "--prepackaged",
     app,
     "--config",
-    path.join(root, "electron-builder.yml"),
+    configPath,
     "--publish",
     "never",
   ],
@@ -31,8 +50,7 @@ execFileSync(
 );
 async function writeChecksum() {
   const installer = path.join(
-    root,
-    "release",
+    outputRoot,
     "installers",
     `AtomBrowser-${version}-win-x64-Setup.exe`,
   );

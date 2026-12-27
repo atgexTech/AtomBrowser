@@ -13,6 +13,7 @@ const {
 } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
+const os = require("node:os");
 const { spawn } = require("node:child_process");
 const { createHash, randomUUID } = require("node:crypto");
 const { readImportFile, buildSelectedCapsule } = require("./switch-import.cjs");
@@ -2241,6 +2242,128 @@ async function init() {
           const oldCapsuleRefs = capsuleOwner.capsules;
           const oldLensTables = capsuleOwner.lensTables;
           const oldLensEvidence = capsuleOwner.lensEvidence;
+          const activeSmokeTab = active();
+          capsuleOwner.tabs = [
+            activeSmokeTab,
+            ...Array.from({ length: 19 }, (_, index) => {
+              const deferred = tab(`https://qa-${index}.com/item/${index}`);
+              deferred.title = `QA source ${index + 1}`;
+              deferred.deferred = true;
+              return deferred;
+            }),
+          ];
+          capsuleOwner.active = activeSmokeTab.id;
+          const performanceTable = lens.createTable(
+            capsuleOwner,
+            "AB-09 performance fixture",
+          );
+          const performancePrice = lens.addColumn(
+            capsuleOwner,
+            performanceTable.id,
+            { name: "Synthetic value", type: "number" },
+          );
+          for (let index = 0; index < 100; index++) {
+            const row = lens.addRow(
+              capsuleOwner,
+              performanceTable.id,
+              `Fact ${index + 1}`,
+            );
+            lens.setManualValue(
+              capsuleOwner,
+              performanceTable.id,
+              row.id,
+              performancePrice.id,
+              index + 100,
+            );
+          }
+          publish();
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          const ab09Performance = await win.webContents.executeJavaScript(
+            `(async()=>{
+              // Smoke runs with a hidden Electron window, where requestAnimationFrame
+              // may be suspended indefinitely. A short timer lets renderer updates settle.
+              const frame=()=>new Promise(resolve=>setTimeout(resolve,16));
+              const samples=[];
+              const buttons=[...document.querySelectorAll('.aitabs button')];
+              const lensButton=buttons.find(button=>button.textContent.trim()==='Lens');
+              const chatButton=buttons.find(button=>button.textContent.trim()==='Чат');
+              if (!lensButton || !chatButton) throw Error('Performance fixture cannot find Lens controls');
+              for (let index=0; index<20; index++) {
+                chatButton.click(); await frame();
+                const started=performance.now();
+                lensButton.click(); await frame(); await frame();
+                if (document.querySelectorAll('.lensGrid tbody tr').length < 100) throw Error('Lens did not render all fixture facts');
+                samples.push(performance.now()-started);
+              }
+              const sorted=[...samples].sort((a,b)=>a-b);
+              const p95=sorted[Math.ceil(sorted.length*0.95)-1];
+              if (p95 > 1000) throw Error('Lens open p95 exceeded 1000 ms: '+p95);
+              return {samples, p95Ms:p95, renderedRows:document.querySelectorAll('.lensGrid tbody tr').length};
+            })()`,
+          );
+          const factPerformance = await win.webContents.executeJavaScript(
+            `(async()=>{
+              const samples=[];
+              const frame=()=>new Promise(resolve=>setTimeout(resolve,16));
+              for (let index=0; index<20; index++) {
+                const started=performance.now();
+                const row=await window.atom.send('lens',{operation:'rowAdd',tableId:${JSON.stringify(performanceTable.id)},label:'Measured '+index});
+                await window.atom.send('lens',{operation:'cellSet',tableId:${JSON.stringify(performanceTable.id)},rowId:row.id,columnId:${JSON.stringify(performancePrice.id)},value:200+index});
+                await frame();
+                samples.push(performance.now()-started);
+              }
+              const sorted=[...samples].sort((a,b)=>a-b);
+              return {samples,p95Ms:sorted[Math.ceil(sorted.length*0.95)-1]};
+            })()`,
+          );
+          if (factPerformance.p95Ms > 300)
+            throw Error(
+              "Local fact p95 exceeded 300 ms: " + factPerformance.p95Ms,
+            );
+          const roundTripPerformance = await win.webContents.executeJavaScript(
+            `(async()=>{
+              const samples=[];
+              for (let index=0; index<20; index++) {
+                const started=performance.now();
+                const preview=await window.atom.send('capsulePreview');
+                const selectedIds=preview.items.filter(item=>item.defaultSelected).map(item=>item.id);
+                const saved=await window.atom.send('capsuleSave',{id:preview.id,hash:preview.hash,selectedIds,title:'AB-09 perf '+index,description:'Synthetic QA fixture',nextStep:''});
+                if (!saved?.ok) throw Error('Measured Capsule save failed');
+                const restored=await window.atom.send('capsuleRestore',{id:saved.id,name:'AB-09 perf'});
+                if (!restored?.ok) throw Error('Measured Capsule restore failed');
+                samples.push(performance.now()-started);
+                await window.atom.send('workspace',{id:${JSON.stringify(capsuleOwnerId)}});
+                await window.atom.send('capsuleDelete',{id:saved.id});
+                await window.atom.send('deleteWorkspace',{id:restored.workspaceId});
+              }
+              const sorted=[...samples].sort((a,b)=>a-b);
+              return {samples,p95Ms:sorted[Math.ceil(sorted.length*0.95)-1]};
+            })()`,
+          );
+          if (roundTripPerformance.p95Ms > 2000)
+            throw Error(
+              "Capsule save/restore p95 exceeded 2000 ms: " +
+                roundTripPerformance.p95Ms,
+            );
+          capsuleOwner.tabs = oldCapsuleTabs;
+          publish();
+          const ab09Qa = {
+            lensOpenP95Ms: ab09Performance.p95Ms,
+            factAddP95Ms: factPerformance.p95Ms,
+            capsuleRoundTripP95Ms: roundTripPerformance.p95Ms,
+            performanceSamples: 20,
+            hardware: {
+              platform: process.platform,
+              release: os.release(),
+              arch: process.arch,
+              cpu: os.cpus()[0]?.model || "unknown",
+              logicalCpus: os.cpus().length,
+              memoryGiB: Math.round((os.totalmem() / 1024 ** 3) * 10) / 10,
+              electron: process.versions.electron,
+              chromium: process.versions.chrome,
+              app: app.getVersion(),
+            },
+          };
           const uiLensTable = await win.webContents.executeJavaScript(
             "window.atom.send('lens',{operation:'tableCreate',name:'UI Draft Smoke'})",
           );
@@ -2511,8 +2634,17 @@ async function init() {
           }
           publish();
           server.close();
-          console.log("ATOM_SMOKE_UI_NAVIGATION_PRIVACY_AI_LENS_CAPSULE", ok);
-          smokeResult({ status: "passed", capsule: "passed", lens: "passed" });
+          console.log(
+            "ATOM_SMOKE_UI_NAVIGATION_PRIVACY_AI_LENS_CAPSULE",
+            ok,
+            JSON.stringify(ab09Qa),
+          );
+          smokeResult({
+            status: "passed",
+            capsule: "passed",
+            lens: "passed",
+            ab09: ab09Qa,
+          });
           app.exit(0);
         } catch (e) {
           console.error(e);

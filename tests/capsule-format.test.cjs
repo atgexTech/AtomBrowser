@@ -20,6 +20,7 @@ const {
 const {
   copyRuntimePackage,
   portableRuntimeDependencies,
+  releaseRoot,
 } = require("../scripts/package-windows.cjs");
 
 const at = "2026-12-25T10:00:00.000Z";
@@ -394,4 +395,16 @@ test("portable packager includes Ajv and its complete runtime dependency tree", 
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
+});
+
+test("release output can be isolated without replacing an existing package", () => {
+  const projectRoot = path.resolve(__dirname, "..");
+  assert.equal(
+    releaseRoot(projectRoot, ""),
+    path.join(projectRoot, "release"),
+  );
+  assert.equal(
+    releaseRoot(projectRoot, "release/AB-09"),
+    path.join(projectRoot, "release", "AB-09"),
+  );
 });

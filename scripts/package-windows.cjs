@@ -3,6 +3,13 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const portableRuntimeDependencies = ["fflate", "ajv", "ajv-formats"];
 
+function releaseRoot(
+  root = path.resolve(__dirname, ".."),
+  override = process.env.ATOM_RELEASE_ROOT,
+) {
+  return override ? path.resolve(root, override) : path.join(root, "release");
+}
+
 function runtimePackageRoot(name, from) {
   let resolved;
   try {
@@ -48,8 +55,7 @@ async function packageWindows() {
   const root = path.resolve(__dirname, "..");
   const pkg = require("../package.json");
   const output = path.join(
-    root,
-    "release",
+    releaseRoot(root),
     `AtomBrowser-${pkg.version}-win-x64`,
   );
   if (fs.existsSync(output))
@@ -122,5 +128,6 @@ module.exports = {
   copyRuntimePackage,
   packageWindows,
   portableRuntimeDependencies,
+  releaseRoot,
   runtimePackageRoot,
 };
