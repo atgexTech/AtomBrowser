@@ -153,22 +153,244 @@
   padding: 0 8px 12px 0;
 }
 .accountSettings {
+  display: grid;
+  align-content: start;
+  gap: 15px;
+  width: 100%;
+  max-width: 620px;
+}
+.accountIdentityBanner {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
-  max-width: 560px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid
+    color-mix(in srgb, var(--accent, var(--cyan)) 24%, var(--line));
+  border-radius: var(--corner, 12px);
+  background:
+    radial-gradient(
+      ellipse at 0% 50%,
+      color-mix(in srgb, var(--accent, var(--cyan)) 16%, transparent),
+      transparent 58%
+    ),
+    color-mix(in srgb, var(--panel) 90%, var(--bg));
+}
+.accountIdentityMark,
+.accountAvatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 1px solid
+    color-mix(in srgb, var(--accent, var(--cyan)) 35%, var(--line));
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--accent, var(--cyan)) 13%, var(--panel));
+  color: var(--accent, var(--cyan));
+}
+.accountIdentityCopy,
+.accountProfileInfo {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+.accountIdentityCopy strong {
+  font-size: 15px;
+}
+.accountIdentityCopy span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.accountIdentityHost {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  margin-left: auto;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 84%, var(--bg));
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.accountIdentityHost i,
+.accountSessionState i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #38d99b;
+  box-shadow: 0 0 9px #38d99b88;
+}
+.accountAuthCard,
+.accountProfileCard {
+  display: grid;
+  gap: 18px;
+  padding: 21px;
+  border: 1px solid var(--line);
+  border-radius: var(--corner, 12px);
+  background: color-mix(in srgb, var(--panel) 94%, var(--bg));
+  box-shadow: 0 14px 32px #00000012;
+}
+.accountAuthHeading {
+  display: grid;
+  gap: 7px;
+}
+.accountAuthEyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent, var(--cyan));
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+}
+.accountAuthHeading h4 {
+  font-size: 22px;
+  line-height: 1.2;
+}
+.accountAuthHeading p {
+  color: var(--muted);
+  font-size: 13px;
 }
 .accountSettings form {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 10px;
+  gap: 13px;
   width: 100%;
 }
-.accountSettings strong {
-  font-size: 18px;
-  color: var(--cyan);
+.accountInputField {
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.accountInputWrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.accountInputWrap > svg {
+  position: absolute;
+  left: 13px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.accountInputWrap input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px 10px 40px;
+  border-radius: calc(var(--corner, 10px) - 2px);
+  background: color-mix(in srgb, var(--bg) 78%, var(--panel));
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+.accountInputWrap input:focus-visible {
+  border-color: var(--accent, var(--cyan));
+  box-shadow: 0 0 0 3px
+    color-mix(in srgb, var(--accent, var(--cyan)) 17%, transparent);
+}
+.accountSubmit {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 2px;
+  border: 1px solid
+    color-mix(in srgb, var(--accent, var(--cyan)) 48%, var(--line));
+  border-radius: calc(var(--corner, 10px) - 1px);
+  background: var(--accent, var(--cyan));
+  color: var(--accent-ink, #08141a);
+  font-weight: 700;
+  transition:
+    filter 120ms ease,
+    transform 120ms ease;
+}
+.accountSubmit:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+.accountSubmit:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+.accountModeSwitch {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.accountModeSwitch button,
+.accountSignOut {
+  padding: 5px 7px;
+  border-radius: 7px;
+  color: var(--accent, var(--cyan));
+  font-weight: 650;
+}
+.accountModeSwitch button:hover,
+.accountSignOut:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent, var(--cyan)) 12%, transparent);
+}
+.accountPrivacyNote {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 2px 3px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.accountPrivacyNote svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--accent, var(--cyan));
+}
+.accountProfileCard {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+}
+.accountAvatar {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+}
+.accountSessionState {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.accountProfileInfo strong {
+  overflow-wrap: anywhere;
+  font-size: 17px;
+}
+.accountProfileInfo small {
+  color: var(--muted);
+}
+.accountSignOut {
+  min-height: 36px;
+  border: 1px solid var(--line);
+  color: inherit;
+}
+.accountError,
+.accountStorageWarning {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, #ff7272 42%, var(--line));
+  border-radius: 9px;
+  background: color-mix(in srgb, #ff7272 9%, var(--panel));
+  color: #ffaaaa !important;
+  font-size: 13px;
+  line-height: 1.45;
 }
 .settingsContent h3,
 .settingsContent h4,
@@ -292,6 +514,23 @@
     overflow-x: auto;
     border-right: 0;
     padding: 0;
+  }
+  .accountIdentityBanner {
+    flex-wrap: wrap;
+  }
+  .accountIdentityHost {
+    margin-left: 56px;
+  }
+  .accountAuthCard,
+  .accountProfileCard {
+    padding: 16px;
+  }
+  .accountProfileCard {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .accountSignOut {
+    grid-column: 2;
+    justify-self: start;
   }
 }
 

@@ -14,10 +14,11 @@ win:
   signAndEditExecutable: false
   artifactName: AtomBrowser-${version}-win-x64-Setup.${ext}
 nsis:
+  include: build/installer.nsh
   oneClick: false
   perMachine: false
   allowElevation: false
-  allowToChangeInstallationDirectory: true
+  allowToChangeInstallationDirectory: false
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: Atom Browser

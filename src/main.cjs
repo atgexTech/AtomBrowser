@@ -117,7 +117,8 @@ let win,
 let updater = null;
 let localMetrics = null;
 let accountSession = null;
-let accountApiBase = "https://accounts.atgex.tech";
+const DEFAULT_ACCOUNT_API_BASE = "https://identity.atgex.tech";
+const accountApiBase = DEFAULT_ACCOUNT_API_BASE;
 let accountStorageAvailable = false;
 const watchedSessions = new WeakSet();
 const extensionSessions = new WeakMap();
@@ -743,21 +744,6 @@ function recordMetric(name) {
     return false;
   }
 }
-function normalizedAccountBase(value) {
-  const parsed = new URL(String(value || ""));
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
-  if (
-    parsed.username ||
-    parsed.password ||
-    parsed.search ||
-    parsed.hash ||
-    !(parsed.protocol === "https:" || (parsed.protocol === "http:" && local))
-  )
-    throw Error(
-      "Сервер аккаунтов должен использовать HTTPS. HTTP разрешён только для localhost.",
-    );
-  return parsed.href.replace(/\/$/, "");
-}
 function accountTokenFile() {
   return path.join(app.getPath("userData"), "account-session.bin");
 }
@@ -796,18 +782,26 @@ async function loadAccountSession() {
       fs.readFileSync(file),
     );
     accountSession = JSON.parse(decrypted.result);
-    accountApiBase = normalizedAccountBase(
-      accountSession.apiBase || accountApiBase,
-    );
+    let savedOrigin = "";
+    try {
+      savedOrigin = new URL(accountSession.apiBase || DEFAULT_ACCOUNT_API_BASE)
+        .origin;
+    } catch {}
+    if (savedOrigin !== DEFAULT_ACCOUNT_API_BASE) {
+      accountSession = null;
+      await saveAccountSession();
+      return;
+    }
+    accountSession.apiBase = DEFAULT_ACCOUNT_API_BASE;
     if (
       !(accountSession.access_token || accountSession.accessToken) ||
-      !(accountSession.refresh_token || accountSession.refreshToken) ||
       !accountSession.user
     )
       throw Error("Invalid saved session");
   } catch (error) {
     console.warn("Account session could not be restored:", error.message);
     accountSession = null;
+    await saveAccountSession();
   }
 }
 function callAccountClient(input) {
@@ -1636,13 +1630,7 @@ async function init() {
     state.settings.searchEngine = "google";
   state.settings = { ...browserDefaults, ...state.settings };
   localMetrics = new LocalMetrics(app.getPath("userData"));
-  try {
-    accountApiBase = normalizedAccountBase(
-      state.accountApiBase || accountApiBase,
-    );
-  } catch {
-    accountApiBase = "https://accounts.atgex.tech";
-  }
+  state.accountApiBase = accountApiBase;
   await loadAccountSession();
   nativeTheme.themeSource = ["dark", "light", "system"].includes(
     state.settings.theme,
@@ -2793,17 +2781,6 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
     }
     case "account": {
       const operation = String(d.operation || "");
-      if (operation === "configure") {
-        const nextBase = normalizedAccountBase(d.baseUrl);
-        if (nextBase !== accountApiBase) {
-          accountSession = null;
-          await saveAccountSession();
-        }
-        accountApiBase = nextBase;
-        state.accountApiBase = nextBase;
-        publish();
-        return snapshot().account;
-      }
       if (operation === "logout") {
         try {
           const accessToken =
@@ -2823,6 +2800,7 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
             "Системное защищённое хранилище недоступно; вход отключён, чтобы не сохранять токены без шифрования.",
           );
         const result = await accountCall(operation, {
+          display_name: String(d.displayName || ""),
           email: String(d.email || ""),
           password: String(d.password || ""),
         });
@@ -2840,24 +2818,11 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
         let result = await accountCall("account", {
           access_token: accessToken,
         });
-        const refreshToken =
-          accountSession.refresh_token || accountSession.refreshToken;
-        if (!result.ok && result.status === 401 && refreshToken) {
-          const renewed = await accountCall("refresh", {
-            refresh_token: refreshToken,
-          });
-          if (renewed.ok) {
-            accountSession = { ...renewed.data, apiBase: accountApiBase };
-            await saveAccountSession();
-            result = await accountCall("account", {
-              access_token: accountSession.access_token,
-            });
-          } else {
-            accountSession = null;
-            await saveAccountSession();
-            publish();
-            return { apiBase: accountApiBase, user: null };
-          }
+        if (!result.ok && result.status === 401) {
+          accountSession = null;
+          await saveAccountSession();
+          publish();
+          return { apiBase: accountApiBase, user: null };
         }
         if (!result.ok)
           throw Error(result.error || "Не удалось загрузить аккаунт");

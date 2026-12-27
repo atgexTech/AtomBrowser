@@ -12,9 +12,9 @@ struct Input {
     #[serde(default)]
     password: String,
     #[serde(default)]
-    access_token: String,
+    display_name: String,
     #[serde(default)]
-    refresh_token: String,
+    access_token: String,
 }
 
 #[tokio::main]
@@ -35,15 +35,11 @@ async fn run() -> Result<Value, String> {
     let client = AuthClient::new(request.base_url)?;
     let response = match request.operation.as_str() {
         "register" => client
-            .register(&request.email, &request.password)
+            .register(&request.display_name, &request.email, &request.password)
             .await
             .map(|value| serde_json::to_value(value).unwrap()),
         "login" => client
             .login(&request.email, &request.password)
-            .await
-            .map(|value| serde_json::to_value(value).unwrap()),
-        "refresh" => client
-            .refresh(&request.refresh_token)
             .await
             .map(|value| serde_json::to_value(value).unwrap()),
         "account" => client

@@ -12,6 +12,10 @@ import {
   BarChart3,
   Info,
   UserRound,
+  ShieldCheck,
+  AtSign,
+  LockKeyhole,
+  ArrowRight,
 } from "lucide-react";
 import engines from "./search-engines.json";
 import { AppearanceDesigner } from "./AppearanceDesigner";
@@ -480,16 +484,13 @@ export function BrowserSettings({
 }
 
 function AccountSettings({ account, act }) {
-  const [baseUrl, B] = useState(
-      account?.apiBase || "https://accounts.atgex.tech",
-    ),
+  const [displayName, N] = useState(""),
     [email, E] = useState(""),
     [password, P] = useState(""),
     [register, R] = useState(false),
     [busy, W] = useState(false),
     [error, X] = useState("");
   useEffect(() => {
-    B(account?.apiBase || "https://accounts.atgex.tech");
     if (account?.user) {
       act("account", { operation: "account" }).catch((reason) =>
         X(reason.message || "Не удалось обновить состояние аккаунта"),
@@ -502,12 +503,13 @@ function AccountSettings({ account, act }) {
     W(true);
     X("");
     try {
-      await act("account", { operation: "configure", baseUrl });
       await act("account", {
         operation: register ? "register" : "login",
+        displayName: displayName.trim(),
         email,
         password,
       });
+      N("");
       P("");
     } catch (reason) {
       X(reason.message || "Не удалось подключиться к сервису аккаунтов");
@@ -515,94 +517,158 @@ function AccountSettings({ account, act }) {
       W(false);
     }
   }
-  if (account?.user)
-    return (
-      <div className="accountSettings">
-        <p>Вы вошли в Atgex аккаунт</p>
-        <strong>{account.user.email}</strong>
-        <small>Аккаунт синхронизирован с сервером Atgex.</small>
-        <button
-          className="settingButton"
-          disabled={busy}
-          onClick={async () => {
-            W(true);
-            X("");
-            try {
-              await act("account", { operation: "logout" });
-            } catch (reason) {
-              X(reason.message);
-            } finally {
-              W(false);
-            }
-          }}
-        >
-          Выйти
-        </button>
-        {error && <p role="alert">{error}</p>}
-      </div>
-    );
   return (
     <div className="accountSettings">
-      <p>
-        Подключите Atom к службе аккаунтов Atgex. Сессия сохраняется в системном
-        защищённом хранилище.
-      </p>
-      {!account?.secureStorage && (
-        <p role="alert">
-          Системное хранилище ключей недоступно. Вход не будет сохранять токены.
-        </p>
+      <div className="accountIdentityBanner">
+        <div className="accountIdentityMark" aria-hidden="true">
+          <ShieldCheck size={23} />
+        </div>
+        <div className="accountIdentityCopy">
+          <strong>Atgex Identity</strong>
+          <span>Единый аккаунт для сервисов Atgex</span>
+        </div>
+        <div className="accountIdentityHost">
+          <i />
+          identity.atgex.tech
+        </div>
+      </div>
+      {account?.user ? (
+        <section className="accountProfileCard">
+          <div className="accountAvatar" aria-hidden="true">
+            <UserRound size={25} />
+          </div>
+          <div className="accountProfileInfo">
+            <span className="accountSessionState">
+              <i /> СЕССИЯ АКТИВНА
+            </span>
+            <strong>{account.user.displayName || account.user.email}</strong>
+            {account.user.displayName && <small>{account.user.email}</small>}
+          </div>
+          <button
+            className="accountSignOut"
+            disabled={busy}
+            onClick={async () => {
+              W(true);
+              X("");
+              try {
+                await act("account", { operation: "logout" });
+              } catch (reason) {
+                X(reason.message);
+              } finally {
+                W(false);
+              }
+            }}
+          >
+            Выйти
+          </button>
+          {error && (
+            <p className="accountError" role="alert">
+              {error}
+            </p>
+          )}
+        </section>
+      ) : (
+        <section className="accountAuthCard">
+          <div className="accountAuthHeading">
+            <span className="accountAuthEyebrow">
+              <LockKeyhole size={14} /> ЗАЩИЩЁННЫЙ ВХОД
+            </span>
+            <h4>{register ? "Создайте аккаунт" : "С возвращением"}</h4>
+            <p>
+              {register
+                ? "Один аккаунт для работы с экосистемой Atgex."
+                : "Войдите в Atgex, чтобы продолжить."}
+            </p>
+          </div>
+          {!account?.secureStorage && (
+            <p className="accountStorageWarning" role="alert">
+              Системное хранилище ключей недоступно. Вход временно отключён.
+            </p>
+          )}
+          <form onSubmit={submit}>
+            <label className="settingField accountInputField">
+              Email
+              <span className="accountInputWrap">
+                <AtSign size={17} aria-hidden="true" />
+                <input
+                  type="email"
+                  autoComplete="username"
+                  value={email}
+                  onChange={(event) => E(event.target.value)}
+                  placeholder="name@example.com"
+                  required
+                />
+              </span>
+            </label>
+            {register && (
+              <label className="settingField accountInputField">
+                Имя
+                <span className="accountInputWrap">
+                  <UserRound size={17} aria-hidden="true" />
+                  <input
+                    autoComplete="name"
+                    value={displayName}
+                    onChange={(event) => N(event.target.value)}
+                    placeholder="Как к вам обращаться"
+                    required
+                  />
+                </span>
+              </label>
+            )}
+            <label className="settingField accountInputField">
+              Пароль
+              <span className="accountInputWrap">
+                <LockKeyhole size={17} aria-hidden="true" />
+                <input
+                  type="password"
+                  autoComplete={register ? "new-password" : "current-password"}
+                  minLength={register ? 10 : undefined}
+                  maxLength={128}
+                  value={password}
+                  onChange={(event) => P(event.target.value)}
+                  placeholder={
+                    register ? "Не менее 10 символов" : "Введите пароль"
+                  }
+                  required
+                />
+              </span>
+            </label>
+            {error && (
+              <p className="accountError" role="alert">
+                {error}
+              </p>
+            )}
+            <button
+              className="accountSubmit"
+              disabled={busy || !account?.secureStorage}
+            >
+              {busy ? "Подключение…" : register ? "Создать аккаунт" : "Войти"}
+              {!busy && <ArrowRight size={17} />}
+            </button>
+          </form>
+          <div className="accountModeSwitch">
+            <span>
+              {register ? "Уже зарегистрированы?" : "Впервые в Atgex?"}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                R(!register);
+                X("");
+              }}
+            >
+              {register ? "Войти" : "Создать аккаунт"}
+            </button>
+          </div>
+        </section>
       )}
-      <form onSubmit={submit}>
-        <label className="settingField">
-          Адрес API аккаунтов
-          <input
-            value={baseUrl}
-            onChange={(event) => B(event.target.value)}
-            placeholder="https://accounts.atgex.tech"
-            required
-          />
-        </label>
-        <small>
-          Для разработки разрешён HTTP только на localhost. Остальные
-          подключения требуют HTTPS.
-        </small>
-        <label className="settingField">
-          Email
-          <input
-            type="email"
-            autoComplete="username"
-            value={email}
-            onChange={(event) => E(event.target.value)}
-            required
-          />
-        </label>
-        <label className="settingField">
-          Пароль
-          <input
-            type="password"
-            autoComplete={register ? "new-password" : "current-password"}
-            minLength={register ? 12 : undefined}
-            value={password}
-            onChange={(event) => P(event.target.value)}
-            required
-          />
-        </label>
-        {error && <p role="alert">{error}</p>}
-        <button
-          className="settingButton"
-          disabled={busy || !account?.secureStorage}
-        >
-          {busy ? "Подключение…" : register ? "Создать аккаунт" : "Войти"}
-        </button>
-      </form>
-      <button
-        onClick={() => {
-          R(!register);
-          X("");
-        }}
-      >
-        {register ? "Уже есть аккаунт? Войти" : "Создать аккаунт Atgex"}
-      </button>
+      <div className="accountPrivacyNote">
+        <ShieldCheck size={16} aria-hidden="true" />
+        <span>
+          Данные передаются по HTTPS. Токен сессии хранится в защищённом
+          хранилище устройства.
+        </span>
+      </div>
     </div>
   );
 }

@@ -58,6 +58,8 @@ try {
   if ($actualHash -ne $Sha256) { throw 'Archive checksum mismatch.' }
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   [System.IO.Directory]::CreateDirectory($stage) | Out-Null
+  & (Join-Path $env:SystemRoot 'System32\icacls.exe') $stage '/grant' '*S-1-15-2-1:(OI)(CI)(RX)' '/T' '/C' | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Could not configure Windows sandbox access for the update.' }
   $stagePrefix = [System.IO.Path]::GetFullPath($stage) + '\'
   $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
   $total = [long]0; $count = 0
