@@ -10,6 +10,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
@@ -35,6 +37,35 @@ jobs:
       - name: Create update archive
         shell: pwsh
         run: ./scripts/create-update-archive.ps1
+      - name: Create differential update archive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $currentTag = $env:GITHUB_REF_NAME
+          $previousTag = git tag --list 'v*' --sort=-version:refname | Where-Object { $_ -ne $currentTag -and $_ -match '^v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$' } | Select-Object -First 1
+          if ($previousTag) {
+            gh release view $previousTag --json tagName *> $null
+            if ($LASTEXITCODE -eq 0) {
+              $previousVersion = $previousTag.Substring(1)
+              $parts = $previousVersion.Split('.') | ForEach-Object { [int]$_ }
+              $baseSupportsDelta = $parts[0] -gt 1 -or ($parts[0] -eq 1 -and $parts[1] -gt 1) -or ($parts[0] -eq 1 -and $parts[1] -eq 1 -and $parts[2] -ge 2)
+              if ($baseSupportsDelta) {
+                $baseDir = Join-Path $env:RUNNER_TEMP 'atom-update-base'
+                New-Item -ItemType Directory -Force -Path $baseDir | Out-Null
+                gh release download $previousTag --pattern "AtomBrowser-$previousVersion-win-x64.zip" --dir $baseDir
+                if ($LASTEXITCODE -ne 0) { throw "Could not download base archive for $previousTag." }
+                $baseArchive = Join-Path $baseDir "AtomBrowser-$previousVersion-win-x64.zip"
+                ./scripts/create-delta-archive.ps1 -BaseArchive $baseArchive -BaseVersion $previousVersion
+              } else {
+                Write-Output "The base version $previousTag predates differential update support; publishing the full package for this transition."
+              }
+            } else {
+              Write-Output "No published base release found for $previousTag; publishing the full package only."
+            }
+          } else {
+            Write-Output 'No earlier version tag found; publishing the full package only.'
+          }
       - name: Publish release
         shell: pwsh
         env:
@@ -42,6 +73,10 @@ jobs:
         run: |
           $version = node -p "require('./package.json').version"
           $zip = "release/AtomBrowser-$version-win-x64.zip"
+          $assets = @($zip, "$zip.sha256")
+          $deltas = Get-ChildItem release -File -Filter "AtomBrowser-$version-win-x64-from-*.zip"
+          foreach ($delta in $deltas) { $assets += @($delta.FullName, "$($delta.FullName).sha256") }
           $setup = "release/installers/AtomBrowser-$version-win-x64-Setup.exe"
-          gh release create "v$version" $zip "$zip.sha256" $setup "$setup.sha256" --verify-tag --title "Atom Browser $version by Atgex" --generate-notes
+          $assets += @($setup, "$setup.sha256")
+          gh release create "v$version" @assets --verify-tag --title "Atom Browser $version by Atgex" --generate-notes
           if ($LASTEXITCODE -ne 0) { throw "Release publication failed." }

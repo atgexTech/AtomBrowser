@@ -78,8 +78,6 @@ async function packageWindows() {
   const { rcedit } = await import("rcedit");
   await rcedit(path.join(output, "Atom Browser.exe"), {
     icon: path.join(root, "src", "assets", "atom-logo.ico"),
-    "file-version": pkg.version,
-    "product-version": pkg.version,
     "version-string": {
       CompanyName: "Atgex",
       FileDescription: "Atom Browser",

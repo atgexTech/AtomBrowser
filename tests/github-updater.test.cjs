@@ -52,6 +52,36 @@ test("release selection accepts only newer stable official assets", () => {
   assert.throws(() => repository("https://evil.example/owner/repo"));
   const r = release(Buffer.from("zip"));
   assert.equal(releaseInfo(r, repo, "0.6.0").version, "0.6.1");
+  const deltaVersion = "0.6.1";
+  const baseVersion = "0.6.0";
+  const deltaName = `AtomBrowser-${deltaVersion}-win-x64-from-${baseVersion}.zip`;
+  const deltaBytes = Buffer.from("d");
+  const deltaDigest = crypto
+    .createHash("sha256")
+    .update(deltaBytes)
+    .digest("hex");
+  r.assets.push(
+    {
+      name: deltaName,
+      browser_download_url: `https://github.com/${repo}/releases/download/v${deltaVersion}/${deltaName}`,
+      state: "uploaded",
+      size: deltaBytes.length,
+      digest: "sha256:" + deltaDigest,
+    },
+    {
+      name: deltaName + ".sha256",
+      browser_download_url: `https://github.com/${repo}/releases/download/v${deltaVersion}/${deltaName}.sha256`,
+      state: "uploaded",
+      size: 96,
+    },
+  );
+  const selectedDelta = releaseInfo(r, repo, baseVersion);
+  assert.equal(selectedDelta.name, deltaName);
+  assert.equal(selectedDelta.baseVersion, baseVersion);
+  assert.equal(
+    releaseInfo(r, repo, "0.5.9").name,
+    "AtomBrowser-0.6.1-win-x64.zip",
+  );
   assert.equal(releaseInfo(r, repo, "0.6.1"), null);
   assert.equal(releaseInfo({ ...r, prerelease: true }, repo, "0.6.0"), null);
   r.assets[0].browser_download_url = "https://evil.example/package.zip";

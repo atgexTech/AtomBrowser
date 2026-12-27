@@ -27,8 +27,16 @@ function repository(value) {
     throw Error("Некорректный репозиторий GitHub");
   return match[1] + "/" + match[2];
 }
-function assetName(version) {
+function assetName(version, baseVersion = "") {
   if (!VERSION.test(version)) throw Error("Некорректная версия");
+  if (baseVersion) {
+    if (
+      !VERSION.test(baseVersion) ||
+      compareVersions(baseVersion, version) >= 0
+    )
+      throw Error("Некорректная базовая версия обновления");
+    return `AtomBrowser-${version}-win-x64-from-${baseVersion}.zip`;
+  }
   return `AtomBrowser-${version}-win-x64.zip`;
 }
 function releaseInfo(data, repo, current) {
@@ -57,19 +65,42 @@ function releaseInfo(data, repo, current) {
       throw Error("В релизе отсутствует корректный пакет " + n);
     return a;
   }
-  const zip = asset(name),
-    sum = asset(name + ".sha256");
-  if (zip.size > MAX_ZIP || sum.size > 1024)
+  const zip = asset(name);
+  let selected = zip;
+  let baseVersion = "";
+  const deltaName = assetName(version, current);
+  const deltaAsset = (data.assets || []).find(
+    (x) => x.name === deltaName && x.state === "uploaded",
+  );
+  if (deltaAsset) {
+    const expected = `https://github.com/${repo}/releases/download/v${version}/${deltaName}`;
+    if (
+      String(deltaAsset.browser_download_url).toLowerCase() !==
+        expected.toLowerCase() ||
+      !Number.isSafeInteger(deltaAsset.size) ||
+      deltaAsset.size <= 0
+    )
+      throw Error("В релизе отсутствует корректный пакет " + deltaName);
+    if (deltaAsset.size < zip.size) {
+      selected = deltaAsset;
+      baseVersion = current;
+    }
+  }
+  const sum = asset(selected.name + ".sha256");
+  if (selected.size > MAX_ZIP || sum.size > 1024)
     throw Error("Недопустимый размер пакета");
   const digest =
-    /^sha256:([a-f0-9]{64})$/i.exec(zip.digest || "")?.[1]?.toLowerCase() || "";
+    /^sha256:([a-f0-9]{64})$/i
+      .exec(selected.digest || "")?.[1]
+      ?.toLowerCase() || "";
   return {
     version,
-    name,
-    zipUrl: zip.browser_download_url,
+    name: selected.name,
+    zipUrl: selected.browser_download_url,
     sumUrl: sum.browser_download_url,
-    size: zip.size,
+    size: selected.size,
     digest,
+    baseVersion,
     releaseUrl: `https://github.com/${repo}/releases/tag/v${version}`,
   };
 }
@@ -277,6 +308,7 @@ function launchHelper({
   archive,
   sha256,
   version,
+  baseVersion = "",
   updatesDir,
   pid,
 }) {
@@ -285,32 +317,36 @@ function launchHelper({
       updatesDir,
       "helper-" + crypto.randomUUID() + ".ready",
     );
-    const child = spawn(
-      "powershell.exe",
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        helper,
-        "-InstallDir",
-        installDir,
-        "-Archive",
-        archive,
-        "-Sha256",
-        sha256,
-        "-Version",
-        version,
-        "-UpdatesDir",
-        updatesDir,
-        "-ParentPid",
-        String(pid),
-        "-Handshake",
-        handshake,
-      ],
-      { cwd: updatesDir, windowsHide: true, stdio: "ignore" },
+    const args = [
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      helper,
+      "-InstallDir",
+      installDir,
+      "-Archive",
+      archive,
+      "-Sha256",
+      sha256,
+      "-Version",
+      version,
+    ];
+    if (baseVersion) args.push("-BaseVersion", baseVersion);
+    args.push(
+      "-UpdatesDir",
+      updatesDir,
+      "-ParentPid",
+      String(pid),
+      "-Handshake",
+      handshake,
     );
+    const child = spawn("powershell.exe", args, {
+      cwd: updatesDir,
+      windowsHide: true,
+      stdio: "ignore",
+    });
     let done = false;
     let poll, timeout;
     const ready = () => {
@@ -439,6 +475,10 @@ class GitHubUpdater {
       !Number.isSafeInteger(p.size) ||
       p.size <= 0 ||
       p.size > MAX_ZIP ||
+      (p.baseVersion !== undefined &&
+        (!VERSION.test(p.baseVersion || "") ||
+          compareVersions(p.baseVersion, p.version) >= 0 ||
+          compareVersions(p.baseVersion, this.current) !== 0)) ||
       compareVersions(p.version, this.current) <= 0
     )
       return null;
@@ -463,6 +503,7 @@ class GitHubUpdater {
       archive: this.archive,
       sha256: p.sha256,
       version: p.version,
+      baseVersion: p.baseVersion || "",
       updatesDir: this.dir,
       pid: process.pid,
     });
@@ -489,6 +530,7 @@ class GitHubUpdater {
     }
     this.info = {
       version: p.version,
+      baseVersion: p.baseVersion || "",
       releaseUrl: `https://github.com/${this.repo}/releases/tag/v${p.version}`,
     };
     this.set("ready", "Обновление готово к установке", 100);
@@ -594,6 +636,7 @@ class GitHubUpdater {
       version: info.version,
       sha256,
       size: info.size,
+      ...(info.baseVersion ? { baseVersion: info.baseVersion } : {}),
     });
     fs.rmSync(this.failureFile, { force: true });
     this.set("ready", "Обновление готово к установке", 100);
