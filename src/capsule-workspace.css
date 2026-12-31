@@ -1,0 +1,391 @@
+.capsuleWorkspace {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background:
+    radial-gradient(
+      ellipse at 82% 0%,
+      color-mix(in srgb, var(--accent) 10%, transparent),
+      transparent 42%
+    ),
+    var(--bg);
+  color: inherit;
+}
+.capsuleWorkspaceHeader {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  height: auto;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 66px;
+  padding: 10px clamp(20px, 4vw, 52px);
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 90%, transparent);
+  backdrop-filter: blur(14px);
+}
+.capsuleWorkspaceBrand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.capsuleWorkspaceMark {
+  display: grid;
+  width: 39px;
+  height: 39px;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  color: var(--accent);
+}
+.capsuleWorkspaceBrand > div {
+  display: grid;
+  gap: 2px;
+}
+.capsuleWorkspaceBrand small,
+.capsuleEyebrow {
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.13em;
+}
+.capsuleWorkspaceBrand h1 {
+  margin: 0;
+  font-size: 16px;
+}
+.capsuleWorkspaceClose,
+.capsuleCardMenu {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  color: var(--muted);
+}
+.capsuleWorkspaceClose:hover,
+.capsuleCardMenu:hover {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.capsuleWorkspaceContent {
+  width: min(1120px, 100%);
+  margin: 0 auto;
+  padding: clamp(24px, 4vw, 52px);
+}
+.capsuleWorkspaceIntro {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+}
+.capsuleWorkspaceIntro > div:first-child {
+  max-width: 650px;
+}
+.capsuleWorkspaceIntro h2 {
+  margin: 8px 0 9px;
+  font-size: clamp(24px, 4vw, 36px);
+  letter-spacing: -0.035em;
+}
+.capsuleWorkspaceIntro p {
+  max-width: 640px;
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.capsuleWorkspaceActions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+.capsuleWorkspaceActions button,
+.capsuleCardActions button,
+.capsuleWorkspaceEmpty button,
+.capsuleDangerAction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  color: inherit;
+  white-space: nowrap;
+}
+.capsulePrimaryAction {
+  border-color: transparent !important;
+  background: var(--accent) !important;
+  color: var(--accent-ink) !important;
+  font-weight: 750;
+}
+.capsuleWorkspaceStats {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.65fr) minmax(230px, 1fr) minmax(
+      220px,
+      1.5fr
+    );
+  gap: 10px;
+  margin-top: 30px;
+}
+.capsuleWorkspaceStats > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 62px;
+  padding: 10px 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
+}
+.capsuleStatIcon {
+  display: grid;
+  width: 31px;
+  height: 31px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  color: var(--accent);
+}
+.capsuleWorkspaceStats strong {
+  font-size: 14px;
+}
+.capsuleWorkspaceStats small {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+.capsuleWorkspaceSearch {
+  color: var(--muted);
+}
+.capsuleWorkspaceSearch input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+}
+.capsuleWorkspaceSectionHeading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  margin: 35px 0 13px;
+}
+.capsuleWorkspaceSectionHeading > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.capsuleWorkspaceSectionHeading h3 {
+  margin: 0;
+  font-size: 18px;
+}
+.capsuleWorkspaceSectionHeading span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.capsuleWorkspaceGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  align-items: stretch;
+  gap: 13px;
+}
+.capsuleWorkspaceCard {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 17px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--panel) 87%, transparent);
+  box-shadow: 0 10px 28px #0000000a;
+}
+.capsuleCardTopline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.capsuleCardGlyph {
+  display: grid;
+  width: 39px;
+  height: 39px;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--accent) 33%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  color: var(--accent);
+}
+.capsuleWorkspaceCard h4 {
+  margin: 13px 0 5px;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+}
+.capsuleCardDate {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.capsuleCardDescription {
+  min-height: 38px;
+  margin: 11px 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.capsuleNextStep {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 11px;
+  padding: 9px 10px;
+  border-left: 2px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+  font-size: 12px;
+}
+.capsuleNextStep span {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.capsuleCardCounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: auto;
+  padding-top: 7px;
+}
+.capsuleCardCounts span {
+  padding: 4px 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.capsuleCardActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 13px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.capsuleCardActions button {
+  min-height: 34px;
+  padding-inline: 9px;
+  font-size: 11px;
+}
+.capsuleBrokenStatus {
+  color: #ff8c8c;
+  font-size: 11px;
+}
+.capsuleBrokenGlyph {
+  color: #ff8c8c;
+  border-color: #ff8c8c66;
+  background: #e94d4d1a;
+}
+.capsuleDangerAction {
+  align-self: flex-start;
+  color: #ff9a9a;
+}
+.capsuleWorkspaceCardBroken > p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.capsuleCardFooter {
+  display: grid;
+  gap: 10px;
+  margin-top: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+.capsuleWorkspaceEmpty {
+  display: grid;
+  justify-items: center;
+  padding: 60px 20px;
+  border: 1px dashed var(--line);
+  border-radius: 15px;
+  text-align: center;
+}
+.capsuleWorkspaceEmpty > span {
+  display: grid;
+  width: 54px;
+  height: 54px;
+  place-items: center;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--accent) 13%, var(--panel));
+  color: var(--accent);
+}
+.capsuleWorkspaceEmpty h3 {
+  margin: 15px 0 5px;
+}
+.capsuleWorkspaceEmpty p {
+  max-width: 430px;
+  margin: 0 0 15px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.capsuleWorkspacePrivacy {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 24px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.capsuleWorkspacePrivacy svg {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+@media (max-width: 760px) {
+  .capsuleWorkspaceIntro {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .capsuleWorkspaceStats {
+    grid-template-columns: 1fr 1fr;
+  }
+  .capsuleWorkspaceSearch {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 480px) {
+  .capsuleWorkspaceActions,
+  .capsuleWorkspaceActions button {
+    width: 100%;
+  }
+  .capsuleWorkspaceActions {
+    flex-direction: column;
+  }
+  .capsuleWorkspaceStats {
+    grid-template-columns: 1fr;
+  }
+  .capsuleWorkspaceSearch {
+    grid-column: auto;
+  }
+  .capsuleCardActions button:first-child {
+    width: 100%;
+  }
+}
+.page.capsulePage {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+}
+.capsuleWorkspaceCard {
+  min-height: 0;
+  padding: 17px;
+}

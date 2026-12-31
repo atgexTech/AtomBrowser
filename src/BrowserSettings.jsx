@@ -483,20 +483,361 @@ export function BrowserSettings({
   );
 }
 
+const billingFeatureNames = {
+  "ai.managed": "Управляемый AI",
+  "research.deep": "Глубокое исследование",
+  "sync.capsules": "Синхронизация капсул",
+};
+
+function billingPrice(priceMinor, currency) {
+  try {
+    return new Intl.NumberFormat("ru-RU", {
+      style: "currency",
+      currency,
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    }).format(Number(priceMinor || 0) / 100);
+  } catch {
+    return `${Number(priceMinor || 0) / 100} ${currency || ""}`.trim();
+  }
+}
+
+function billingFeatureSummary(featureKey, value = {}) {
+  if (featureKey === "ai.managed" && Number.isFinite(value.limit))
+    return `${Number(value.limit).toLocaleString("ru-RU")} кредитов за период`;
+  if (featureKey === "sync.capsules" && Number.isFinite(value.limit)) {
+    const gigabytes = value.limit / 1024 ** 3;
+    return `${gigabytes.toLocaleString("ru-RU", { maximumFractionDigits: 1 })} ГБ`;
+  }
+  return value.enabled === false ? "Выключено" : "Включено";
+}
+
+function billingDate(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "";
+  return new Intl.DateTimeFormat("ru-RU", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(date);
+}
+
+function AtomBrowserBilling({
+  account,
+  plans,
+  subscription,
+  loading,
+  busy,
+  error,
+  message,
+  testCheckout,
+  onRefresh,
+  onCheckout,
+  onCompleteTest,
+  onCancel,
+  onDismissTest,
+}) {
+  const testApi = account?.apiBase === "http://127.0.0.1:4310";
+  const statusLabels = {
+    none: "Базовый доступ",
+    pending: "Ожидает подтверждения оплаты",
+    trialing: "Пробный период",
+    active: "Активна",
+    past_due: "Нужна оплата",
+    cancel_at_period_end: "Отключена, доступ сохранён до конца периода",
+    canceled: "Отменена",
+    expired: "Срок завершён",
+    refunded: "Возврат выполнен",
+  };
+  const activeEntitlements = Array.isArray(subscription?.entitlements)
+    ? subscription.entitlements.filter((item) => item?.value?.enabled !== false)
+    : [];
+  const cancellable = ["active", "trialing", "past_due"].includes(
+    subscription?.status,
+  );
+  return (
+    <section className="accountBillingCard">
+      <header className="accountBillingHeader">
+        <span className="accountBillingIcon" aria-hidden="true">
+          <Sparkles size={19} />
+        </span>
+        <div>
+          <strong>Подписка Atom Browser</strong>
+          <small>Покупка действует только в Atom Browser</small>
+        </div>
+        <button
+          className="accountBillingRefresh"
+          type="button"
+          disabled={loading || busy}
+          onClick={onRefresh}
+          title="Обновить подписку"
+          aria-label="Обновить подписку Atom Browser"
+        >
+          <RefreshCw size={16} className={loading ? "isSpinning" : ""} />
+        </button>
+      </header>
+      {testApi && (
+        <div className="accountBillingTestNotice">
+          Тестовый сервер Identity · оплата не списывает деньги
+        </div>
+      )}
+      {loading && !subscription ? (
+        <p className="accountBillingLoading">Загружаем тарифы Atom Browser…</p>
+      ) : (
+        <div className="accountBillingCurrent">
+          <div>
+            <small>ТЕКУЩИЙ ТАРИФ</small>
+            <strong>
+              {subscription?.planId === "pro"
+                ? "Atom Browser Pro"
+                : "Atom Browser Free"}
+            </strong>
+          </div>
+          <div className="accountBillingStatus">
+            <i
+              className={
+                ["active", "trialing", "cancel_at_period_end"].includes(
+                  subscription?.status,
+                )
+                  ? "active"
+                  : ""
+              }
+            />
+            {statusLabels[subscription?.status] || "Статус не загружен"}
+          </div>
+          {subscription?.currentPeriodEnd && (
+            <small className="accountBillingPeriod">
+              Оплачено до {billingDate(subscription.currentPeriodEnd)}
+            </small>
+          )}
+        </div>
+      )}
+      {activeEntitlements.length > 0 && (
+        <ul className="accountBillingEntitlements">
+          {activeEntitlements.map((item) => (
+            <li key={item.featureKey}>
+              <ShieldCheck size={15} aria-hidden="true" />
+              <span>{billingFeatureNames[item.featureKey] || item.featureKey}</span>
+              <small>{billingFeatureSummary(item.featureKey, item.value)}</small>
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && (
+        <p className="accountBillingError" role="alert">
+          {error}
+        </p>
+      )}
+      {message && (
+        <p className="accountBillingMessage" role="status">
+          {message}
+        </p>
+      )}
+      {testCheckout && (
+        <div className="accountTestCheckout">
+          <div className="accountBillingTestNotice">ТЕСТОВАЯ ОПЛАТА · БЕЗ СПИСАНИЯ</div>
+          <strong>{testCheckout.displayName}</strong>
+          <span>{testCheckout.description}</span>
+          <b>
+            {billingPrice(testCheckout.priceMinor, testCheckout.currency)}
+            {testCheckout.interval === "month" ? " / месяц" : " / год"}
+          </b>
+          <div>
+            <button
+              className="accountBillingPrimary"
+              type="button"
+              disabled={busy}
+              onClick={onCompleteTest}
+            >
+              Подтвердить тестовую оплату
+            </button>
+            <button
+              className="accountBillingSecondary"
+              type="button"
+              disabled={busy}
+              onClick={onDismissTest}
+            >
+              Закрыть
+            </button>
+          </div>
+        </div>
+      )}
+      {!loading && plans.length > 0 && (
+        <div className="accountBillingPlans">
+          {plans.map((plan) => {
+            const current = subscription?.planId === plan.planId;
+            const pending = subscription?.status === "pending";
+            return (
+              <article
+                className={`accountBillingPlan${plan.planId === "pro" ? " featured" : ""}`}
+                key={`${plan.planId}-${plan.interval}`}
+              >
+                <div>
+                  <strong>{plan.displayName}</strong>
+                  <small>{plan.description}</small>
+                </div>
+                <b>
+                  {Number(plan.priceMinor) === 0
+                    ? "Бесплатно"
+                    : `${billingPrice(plan.priceMinor, plan.currency)} / ${plan.interval === "year" ? "год" : "месяц"}`}
+                </b>
+                <button
+                  className={plan.planId === "pro" ? "accountBillingPrimary" : "accountBillingSecondary"}
+                  type="button"
+                  disabled={
+                    busy ||
+                    pending ||
+                    current ||
+                    plan.planId === "free" ||
+                    Boolean(subscription?.subscriptionId)
+                  }
+                  onClick={() => onCheckout(plan)}
+                >
+                  {pending
+                    ? "Ожидает оплаты"
+                    : current
+                      ? "Текущий тариф"
+                      : plan.planId === "free"
+                        ? "Базовый тариф"
+                        : "Подключить Atom Browser Pro"}
+                </button>
+              </article>
+            );
+          })}
+        </div>
+      )}
+      {cancellable && !subscription?.cancelAtPeriodEnd && (
+        <button
+          className="accountBillingCancel"
+          type="button"
+          disabled={busy}
+          onClick={onCancel}
+        >
+          Отключить автопродление Atom Browser
+        </button>
+      )}
+    </section>
+  );
+}
+
 function AccountSettings({ account, act }) {
   const [displayName, N] = useState(""),
     [email, E] = useState(""),
     [password, P] = useState(""),
     [register, R] = useState(false),
     [busy, W] = useState(false),
-    [error, X] = useState("");
+    [error, X] = useState(""),
+    [billingPlans, setBillingPlans] = useState([]),
+    [billingSubscription, setBillingSubscription] = useState(null),
+    [billingLoading, setBillingLoading] = useState(false),
+    [billingBusy, setBillingBusy] = useState(false),
+    [billingError, setBillingError] = useState(""),
+    [billingMessage, setBillingMessage] = useState(""),
+    [testCheckout, setTestCheckout] = useState(null);
+  async function refreshBilling() {
+    if (!account?.user) return;
+    setBillingLoading(true);
+    setBillingError("");
+    try {
+      const [catalog, subscription] = await Promise.all([
+        act("account", { operation: "billingPlans" }),
+        act("account", { operation: "billingSubscription" }),
+      ]);
+      setBillingPlans(Array.isArray(catalog?.plans) ? catalog.plans : []);
+      setBillingSubscription(subscription);
+    } catch (reason) {
+      setBillingError(
+        reason.message || "Не удалось загрузить подписку Atom Browser",
+      );
+    } finally {
+      setBillingLoading(false);
+    }
+  }
   useEffect(() => {
     if (account?.user) {
       act("account", { operation: "account" }).catch((reason) =>
         X(reason.message || "Не удалось обновить состояние аккаунта"),
       );
+      void refreshBilling();
+      const refreshOnFocus = () => void refreshBilling();
+      window.addEventListener("focus", refreshOnFocus);
+      return () => window.removeEventListener("focus", refreshOnFocus);
     }
+    setBillingPlans([]);
+    setBillingSubscription(null);
+    setTestCheckout(null);
+    setBillingError("");
+    setBillingMessage("");
   }, [account?.apiBase, account?.user?.id]);
+  async function beginCheckout(plan) {
+    if (!plan || plan.planId === "free" || billingBusy) return;
+    setBillingBusy(true);
+    setBillingError("");
+    setBillingMessage("");
+    try {
+      const checkout = await act("account", {
+        operation: "billingCheckout",
+        planId: plan.planId,
+        interval: plan.interval,
+      });
+      if (checkout?.testCheckout) {
+        setTestCheckout(checkout.testCheckout);
+        setBillingMessage("Тестовый checkout открыт. Списание денег не выполняется.");
+      } else {
+        setBillingMessage("Страница оплаты Atom Browser открыта в браузере.");
+      }
+      await refreshBilling();
+    } catch (reason) {
+      setBillingError(reason.message || "Не удалось создать checkout Atom Browser");
+      await refreshBilling();
+    } finally {
+      setBillingBusy(false);
+    }
+  }
+  async function completeTestCheckout() {
+    if (!testCheckout?.checkoutId || billingBusy) return;
+    setBillingBusy(true);
+    setBillingError("");
+    setBillingMessage("");
+    try {
+      await act("account", {
+        operation: "billingTestComplete",
+        checkoutId: testCheckout.checkoutId,
+      });
+      setTestCheckout(null);
+      await refreshBilling();
+      setBillingMessage("Тестовая подписка Atom Browser Pro активирована без списания.");
+    } catch (reason) {
+      setBillingError(reason.message || "Тестовая оплата не прошла");
+    } finally {
+      setBillingBusy(false);
+    }
+  }
+  async function cancelSubscription() {
+    if (
+      billingBusy ||
+      !window.confirm(
+        "Отключить автопродление Atom Browser? Если период уже оплачен, платные возможности останутся до его окончания.",
+      )
+    )
+      return;
+    setBillingBusy(true);
+    setBillingError("");
+    setBillingMessage("");
+    try {
+      await act("account", {
+        operation: "billingCancel",
+        atPeriodEnd: true,
+      });
+      await refreshBilling();
+      setBillingMessage("Автопродление Atom Browser отключено.");
+    } catch (reason) {
+      setBillingError(reason.message || "Не удалось отменить подписку Atom Browser");
+    } finally {
+      setBillingBusy(false);
+    }
+  }
   async function submit(event) {
     event.preventDefault();
     if (busy) return;
@@ -529,44 +870,61 @@ function AccountSettings({ account, act }) {
         </div>
         <div className="accountIdentityHost">
           <i />
-          identity.atgex.tech
+          {account?.apiBase?.replace(/^https?:\/\//, "") || "identity.atgex.tech"}
         </div>
       </div>
       {account?.user ? (
-        <section className="accountProfileCard">
-          <div className="accountAvatar" aria-hidden="true">
-            <UserRound size={25} />
-          </div>
-          <div className="accountProfileInfo">
-            <span className="accountSessionState">
-              <i /> СЕССИЯ АКТИВНА
-            </span>
-            <strong>{account.user.displayName || account.user.email}</strong>
-            {account.user.displayName && <small>{account.user.email}</small>}
-          </div>
-          <button
-            className="accountSignOut"
-            disabled={busy}
-            onClick={async () => {
-              W(true);
-              X("");
-              try {
-                await act("account", { operation: "logout" });
-              } catch (reason) {
-                X(reason.message);
-              } finally {
-                W(false);
-              }
-            }}
-          >
-            Выйти
-          </button>
-          {error && (
-            <p className="accountError" role="alert">
-              {error}
-            </p>
-          )}
-        </section>
+        <>
+          <section className="accountProfileCard">
+            <div className="accountAvatar" aria-hidden="true">
+              <UserRound size={25} />
+            </div>
+            <div className="accountProfileInfo">
+              <span className="accountSessionState">
+                <i /> СЕССИЯ АКТИВНА
+              </span>
+              <strong>{account.user.displayName || account.user.email}</strong>
+              {account.user.displayName && <small>{account.user.email}</small>}
+            </div>
+            <button
+              className="accountSignOut"
+              disabled={busy}
+              onClick={async () => {
+                W(true);
+                X("");
+                try {
+                  await act("account", { operation: "logout" });
+                } catch (reason) {
+                  X(reason.message);
+                } finally {
+                  W(false);
+                }
+              }}
+            >
+              Выйти
+            </button>
+            {error && (
+              <p className="accountError" role="alert">
+                {error}
+              </p>
+            )}
+          </section>
+          <AtomBrowserBilling
+            account={account}
+            plans={billingPlans}
+            subscription={billingSubscription}
+            loading={billingLoading}
+            busy={billingBusy}
+            error={billingError}
+            message={billingMessage}
+            testCheckout={testCheckout}
+            onRefresh={refreshBilling}
+            onCheckout={beginCheckout}
+            onCompleteTest={completeTestCheckout}
+            onCancel={cancelSubscription}
+            onDismissTest={() => setTestCheckout(null)}
+          />
+        </>
       ) : (
         <section className="accountAuthCard">
           <div className="accountAuthHeading">

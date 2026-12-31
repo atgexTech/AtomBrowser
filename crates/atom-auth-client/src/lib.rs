@@ -158,6 +158,153 @@ impl AuthClient {
         })
     }
 
+    pub async fn account_data(&self, access_token: &str) -> Result<Value, ApiError> {
+        self.request(
+            Method::GET,
+            "/api/v1/account/data",
+            None,
+            Some(access_token),
+        )
+        .await
+    }
+
+    pub async fn put_account_data(
+        &self,
+        access_token: &str,
+        app_id: &str,
+        key: &str,
+        value: &Value,
+    ) -> Result<Value, ApiError> {
+        validate_data_path(app_id, key)?;
+        let body = serde_json::json!({ "value": value });
+        ensure_json_limit(value)?;
+        self.request(
+            Method::PUT,
+            &format!("/api/v1/account/data/{app_id}/{key}"),
+            Some(body),
+            Some(access_token),
+        )
+        .await
+    }
+
+    pub async fn delete_account_data(
+        &self,
+        access_token: &str,
+        app_id: &str,
+        key: &str,
+    ) -> Result<Value, ApiError> {
+        validate_data_path(app_id, key)?;
+        self.request(
+            Method::DELETE,
+            &format!("/api/v1/account/data/{app_id}/{key}"),
+            None,
+            Some(access_token),
+        )
+        .await
+    }
+
+    pub async fn atombrowser_plans(&self) -> Result<Value, ApiError> {
+        self.request(
+            Method::GET,
+            "/api/v1/products/atombrowser/plans",
+            None,
+            None,
+        )
+        .await
+    }
+
+    pub async fn atombrowser_subscription(&self, access_token: &str) -> Result<Value, ApiError> {
+        self.request(
+            Method::GET,
+            "/api/v1/products/atombrowser/subscription",
+            None,
+            Some(access_token),
+        )
+        .await
+    }
+
+    pub async fn atombrowser_checkout(
+        &self,
+        access_token: &str,
+        plan_id: &str,
+        interval: &str,
+        success_url: &str,
+        cancel_url: &str,
+        idempotency_key: &str,
+    ) -> Result<Value, ApiError> {
+        let body = serde_json::json!({
+            "productId": "atombrowser",
+            "planId": plan_id,
+            "interval": interval,
+            "successUrl": success_url,
+            "cancelUrl": cancel_url,
+        });
+        self.request_with_idempotency(
+            Method::POST,
+            "/api/v1/products/atombrowser/checkout",
+            Some(body),
+            Some(access_token),
+            Some(idempotency_key),
+        )
+        .await
+    }
+
+    pub async fn atombrowser_cancel(
+        &self,
+        access_token: &str,
+        at_period_end: bool,
+    ) -> Result<Value, ApiError> {
+        self.request(
+            Method::POST,
+            "/api/v1/products/atombrowser/subscription/cancel",
+            Some(serde_json::json!({ "atPeriodEnd": at_period_end })),
+            Some(access_token),
+        )
+        .await
+    }
+
+    pub async fn atombrowser_billing_portal(&self, access_token: &str) -> Result<Value, ApiError> {
+        self.request(
+            Method::POST,
+            "/api/v1/products/atombrowser/billing-portal",
+            Some(serde_json::json!({})),
+            Some(access_token),
+        )
+        .await
+    }
+
+    pub async fn atombrowser_test_checkout(
+        &self,
+        access_token: &str,
+        checkout_id: &str,
+        complete: bool,
+    ) -> Result<Value, ApiError> {
+        if checkout_id.len() < 16
+            || checkout_id.len() > 80
+            || !checkout_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+        {
+            return Err(ApiError {
+                code: "invalid_checkout_id".into(),
+                error: "Invalid test checkout ID".into(),
+                status: 0,
+            });
+        }
+        let suffix = if complete { "/complete" } else { "" };
+        self.request(
+            if complete { Method::POST } else { Method::GET },
+            &format!("/api/v1/test/billing/checkouts/{checkout_id}{suffix}"),
+            if complete {
+                Some(serde_json::json!({}))
+            } else {
+                None
+            },
+            Some(access_token),
+        )
+        .await
+    }
+
     pub async fn logout(&self, access_token: &str) -> Result<(), ApiError> {
         let _: Value = self
             .request(
@@ -214,6 +361,18 @@ impl AuthClient {
         body: Option<Value>,
         token: Option<&str>,
     ) -> Result<R, ApiError> {
+        self.request_with_idempotency(method, path, body, token, None)
+            .await
+    }
+
+    async fn request_with_idempotency<R: for<'de> Deserialize<'de>>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        token: Option<&str>,
+        idempotency_key: Option<&str>,
+    ) -> Result<R, ApiError> {
         let mut request = self
             .http
             .request(method, format!("{}{}", self.base_url, path));
@@ -223,12 +382,50 @@ impl AuthClient {
         if let Some(value) = token {
             request = request.bearer_auth(value);
         }
+        if let Some(value) = idempotency_key {
+            request = request.header("Idempotency-Key", value);
+        }
         let response = request.send().await.map_err(|_| ApiError {
             code: "network_error".into(),
             error: "Could not connect to Atgex Identity".into(),
             status: 0,
         })?;
         decode(response).await
+    }
+}
+
+fn validate_data_path(app_id: &str, key: &str) -> Result<(), ApiError> {
+    let app_valid = (2..=64).contains(&app_id.len())
+        && app_id.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte)
+        });
+    let key_valid = (1..=128).contains(&key.len())
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte));
+    if app_valid && key_valid {
+        Ok(())
+    } else {
+        Err(ApiError {
+            code: "invalid_data_path".into(),
+            error: "Invalid account data appId or key".into(),
+            status: 0,
+        })
+    }
+}
+
+fn ensure_json_limit(value: &Value) -> Result<(), ApiError> {
+    let size = serde_json::to_vec(value)
+        .map_err(|_| invalid_response("Could not encode account data", 0))?
+        .len();
+    if size <= 64 * 1024 {
+        Ok(())
+    } else {
+        Err(ApiError {
+            code: "account_data_too_large".into(),
+            error: "Account data values are limited to 64 KB".into(),
+            status: 0,
+        })
     }
 }
 

@@ -595,3 +595,258 @@
   color: var(--accent);
   border: 1px solid var(--line);
 }
+
+.accountBillingCard {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--corner, 12px);
+  background:
+    radial-gradient(
+      ellipse at 100% 0%,
+      color-mix(in srgb, var(--accent, var(--cyan)) 10%, transparent),
+      transparent 55%
+    ),
+    color-mix(in srgb, var(--panel) 95%, var(--bg));
+}
+.accountBillingHeader {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.accountBillingIcon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border: 1px solid
+    color-mix(in srgb, var(--accent, var(--cyan)) 35%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent, var(--cyan)) 12%, var(--panel));
+  color: var(--accent, var(--cyan));
+}
+.accountBillingHeader > div {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+.accountBillingHeader strong {
+  font-size: 15px;
+}
+.accountBillingHeader small,
+.accountBillingCurrent small,
+.accountBillingPlan small {
+  color: var(--muted);
+}
+.accountBillingRefresh {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-left: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--muted);
+}
+.accountBillingRefresh:hover:not(:disabled) {
+  color: var(--accent, var(--cyan));
+  background: color-mix(in srgb, var(--accent, var(--cyan)) 9%, transparent);
+}
+.accountBillingRefresh:disabled,
+.accountBillingPlan button:disabled,
+.accountBillingCancel:disabled {
+  cursor: default;
+  opacity: 0.62;
+}
+.accountBillingTestNotice {
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, #f3bb59 38%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, #f3bb59 10%, var(--panel));
+  color: #ffd58a;
+  font-size: 11px;
+  font-weight: 650;
+}
+.accountBillingCurrent {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px 16px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 42%, var(--panel));
+}
+.accountBillingCurrent > div:first-child {
+  display: grid;
+  gap: 4px;
+}
+.accountBillingCurrent > div:first-child small {
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+}
+.accountBillingCurrent > div:first-child strong {
+  font-size: 14px;
+}
+.accountBillingStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+.accountBillingStatus i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e6ad58;
+}
+.accountBillingStatus i.active {
+  background: #38d99b;
+  box-shadow: 0 0 8px #38d99b77;
+}
+.accountBillingPeriod {
+  width: 100%;
+  font-size: 11px;
+}
+.accountBillingEntitlements {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 2px 0;
+  list-style: none;
+}
+.accountBillingEntitlements li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text);
+  font-size: 12px;
+}
+.accountBillingEntitlements svg {
+  flex: none;
+  color: var(--accent, var(--cyan));
+}
+.accountBillingEntitlements small {
+  margin-left: auto;
+  color: var(--muted);
+  text-align: right;
+}
+.accountBillingPlans {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 9px;
+}
+.accountBillingPlan {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 32%, var(--panel));
+}
+.accountBillingPlan.featured {
+  border-color: color-mix(in srgb, var(--accent, var(--cyan)) 48%, var(--line));
+  background: color-mix(in srgb, var(--accent, var(--cyan)) 7%, var(--panel));
+}
+.accountBillingPlan > div {
+  display: grid;
+  gap: 4px;
+}
+.accountBillingPlan > div strong {
+  font-size: 13px;
+}
+.accountBillingPlan > div small {
+  font-size: 11px;
+  line-height: 1.4;
+}
+.accountBillingPlan > b {
+  font-size: 15px;
+}
+.accountBillingPrimary,
+.accountBillingSecondary,
+.accountBillingCancel {
+  min-height: 35px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 650;
+}
+.accountBillingPrimary {
+  border-color: color-mix(in srgb, var(--accent, var(--cyan)) 48%, var(--line));
+  background: var(--accent, var(--cyan));
+  color: var(--accent-ink, #08141a);
+}
+.accountBillingPrimary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.accountBillingSecondary {
+  background: color-mix(in srgb, var(--panel) 80%, var(--bg));
+  color: var(--text);
+}
+.accountBillingSecondary:hover:not(:disabled),
+.accountBillingCancel:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent, var(--cyan)) 35%, var(--line));
+}
+.accountBillingCancel {
+  justify-self: start;
+  min-height: 31px;
+  border-color: color-mix(in srgb, #ff7272 32%, var(--line));
+  background: color-mix(in srgb, #ff7272 7%, var(--panel));
+  color: #ffaaaa;
+}
+.accountTestCheckout {
+  display: grid;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, #f3bb59 36%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, #f3bb59 5%, var(--panel));
+}
+.accountTestCheckout > strong {
+  font-size: 14px;
+}
+.accountTestCheckout > span {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.accountTestCheckout > b {
+  font-size: 15px;
+}
+.accountTestCheckout > div:last-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.accountBillingLoading,
+.accountBillingError,
+.accountBillingMessage {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.accountBillingLoading {
+  color: var(--muted);
+}
+.accountBillingError {
+  color: #ffaaaa;
+}
+.accountBillingMessage {
+  color: #8ee6bf;
+}
+.isSpinning {
+  animation: accountBillingSpin 850ms linear infinite;
+}
+@keyframes accountBillingSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}

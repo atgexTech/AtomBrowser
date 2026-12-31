@@ -15,6 +15,26 @@ struct Input {
     display_name: String,
     #[serde(default)]
     access_token: String,
+    #[serde(default)]
+    app_id: String,
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    value: Option<Value>,
+    #[serde(default)]
+    plan_id: String,
+    #[serde(default = "default_interval")]
+    interval: String,
+    #[serde(default)]
+    success_url: String,
+    #[serde(default)]
+    cancel_url: String,
+    #[serde(default)]
+    idempotency_key: String,
+    #[serde(default)]
+    at_period_end: bool,
+    #[serde(default)]
+    checkout_id: String,
 }
 
 #[tokio::main]
@@ -46,6 +66,57 @@ async fn run() -> Result<Value, String> {
             .account(&request.access_token)
             .await
             .map(|value: AccountUser| serde_json::to_value(value).unwrap()),
+        "dataGet" => client.account_data(&request.access_token).await,
+        "dataPut" => match request.value.as_ref() {
+            Some(value) => {
+                client
+                    .put_account_data(&request.access_token, &request.app_id, &request.key, value)
+                    .await
+            }
+            None => return Err("Account data value is missing".into()),
+        },
+        "dataDelete" => {
+            client
+                .delete_account_data(&request.access_token, &request.app_id, &request.key)
+                .await
+        }
+        "billingPlans" => client.atombrowser_plans().await,
+        "billingSubscription" => client.atombrowser_subscription(&request.access_token).await,
+        "billingCheckout" => {
+            if request.idempotency_key.len() < 8 || request.idempotency_key.len() > 128 {
+                return Err("Invalid checkout idempotency key".into());
+            }
+            client
+                .atombrowser_checkout(
+                    &request.access_token,
+                    &request.plan_id,
+                    &request.interval,
+                    &request.success_url,
+                    &request.cancel_url,
+                    &request.idempotency_key,
+                )
+                .await
+        }
+        "billingCancel" => {
+            client
+                .atombrowser_cancel(&request.access_token, request.at_period_end)
+                .await
+        }
+        "billingPortal" => {
+            client
+                .atombrowser_billing_portal(&request.access_token)
+                .await
+        }
+        "billingTestDetails" => {
+            client
+                .atombrowser_test_checkout(&request.access_token, &request.checkout_id, false)
+                .await
+        }
+        "billingTestComplete" => {
+            client
+                .atombrowser_test_checkout(&request.access_token, &request.checkout_id, true)
+                .await
+        }
         "logout" => client
             .logout(&request.access_token)
             .await
@@ -58,4 +129,8 @@ async fn run() -> Result<Value, String> {
             json!({"ok":false,"code":error.code,"error":error.error,"status":error.status})
         }
     })
+}
+
+fn default_interval() -> String {
+    "month".into()
 }

@@ -1,0 +1,700 @@
+.aitabs {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.aitabs button {
+  flex: none;
+  white-space: nowrap;
+}
+.aitabs .chosen {
+  color: var(--cyan);
+  border-bottom-color: var(--cyan);
+}
+.researchPanel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  gap: 10px;
+}
+.researchPanelHeading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 3px 2px 0;
+}
+.researchPanelIcon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  place-items: center;
+  color: var(--cyan);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--cyan) 13%, transparent);
+}
+.researchPanelHeading div,
+.researchSectionHeader > div {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+.researchPanelHeading strong {
+  font-size: 15px;
+}
+.researchPanelHeading small,
+.researchSectionHeader small,
+.researchDocument small,
+.researchNotesHint {
+  color: var(--muted);
+  font-size: 11px;
+}
+.researchPanelHeading small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.researchSections {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  flex: none;
+  gap: 5px;
+  overflow: visible;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--line);
+}
+.researchSections button {
+  min-width: 0;
+  gap: 5px;
+  min-height: 31px;
+  padding: 0 3px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.researchSections button.selected {
+  color: var(--cyan);
+  border-color: color-mix(in srgb, var(--cyan) 25%, var(--line));
+  background: color-mix(in srgb, var(--cyan) 10%, var(--panel));
+}
+.researchScroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  gap: 12px;
+  overflow: auto;
+  padding: 1px 1px 10px;
+  scrollbar-width: thin;
+}
+.researchIntro h2,
+.researchSectionHeader h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.researchIntro p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.researchSearchForm,
+.researchSourceSearch {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 5px 6px 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+.researchSearchForm > svg,
+.researchSourceSearch > svg {
+  flex: none;
+  color: var(--cyan);
+}
+.researchSearchForm input,
+.researchSourceSearch input {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 2px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: 12px;
+}
+.researchSearchForm button,
+.researchSourceSearch button,
+.researchSectionHeader > button,
+.researchPageActions button,
+.researchResultsHeading button,
+.researchResult > button,
+.researchDocument > button,
+.researchEmpty button,
+.researchChartControls button,
+.researchSaveButton {
+  flex: none;
+  gap: 5px;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--panel) 70%, var(--cyan) 10%);
+  font-size: 11px;
+}
+.researchSearchForm button,
+.researchSaveButton:not(:disabled) {
+  color: var(--accent-ink);
+  border-color: var(--cyan);
+  background: var(--cyan);
+}
+.researchSearchForm button:disabled,
+.researchSourceSearch button:disabled,
+.researchPageActions button:disabled,
+.researchResultsHeading button:disabled,
+.researchSaveButton:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.researchCurrentPage,
+.researchHint,
+.researchChartCard,
+.researchResult,
+.researchDocument,
+.researchEmpty {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel) 82%, var(--bg));
+}
+.researchCurrentPage {
+  display: grid;
+  gap: 7px;
+  padding: 11px;
+}
+.researchBlockTitle,
+.researchSectionHeader,
+.researchResultsHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+}
+.researchBlockTitle {
+  color: var(--muted);
+  font-size: 9px;
+  letter-spacing: 0.07em;
+}
+.researchBlockTitle small {
+  letter-spacing: 0;
+}
+.researchCurrentPage > strong {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.researchPageUrl {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.researchPageActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+.researchQuickStats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.researchQuickStats > div {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding: 8px 3px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 9px;
+}
+.researchQuickStats svg {
+  color: var(--cyan);
+}
+.researchQuickStats b {
+  color: inherit;
+  font-size: 12px;
+}
+.researchHint {
+  padding: 10px;
+  border-color: color-mix(in srgb, var(--cyan) 25%, var(--line));
+}
+.researchHint span {
+  color: var(--cyan);
+  font-size: 11px;
+  font-weight: 650;
+}
+.researchHint p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.researchSectionHeader {
+  flex: none;
+  min-height: 34px;
+}
+.researchSectionHeader h2 {
+  font-size: 15px;
+}
+.researchSourceSearch {
+  flex: none;
+}
+.researchResults,
+.researchDocumentList {
+  display: grid;
+  gap: 7px;
+}
+.researchResultsHeading {
+  font-size: 11px;
+}
+.researchResult {
+  display: grid;
+  gap: 6px;
+  padding: 9px;
+}
+.researchResult small {
+  color: var(--cyan);
+  font-size: 10px;
+}
+.researchResult p {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+}
+.researchResult > button,
+.researchDocument > button {
+  justify-self: start;
+}
+.researchDocument {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px;
+}
+.researchDocumentIcon {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--cyan);
+  background: color-mix(in srgb, var(--cyan) 12%, transparent);
+}
+.researchDocument > div {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 3px;
+}
+.researchDocument strong,
+.researchDocument small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.researchDocument strong {
+  font-size: 11px;
+}
+.researchEmpty {
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  padding: 19px 12px;
+  text-align: center;
+}
+.researchEmpty > svg {
+  color: var(--cyan);
+}
+.researchEmpty strong {
+  font-size: 12px;
+}
+.researchEmpty span {
+  max-width: 250px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.researchSelectLabel {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.researchSelectLabel select {
+  width: 100%;
+  min-width: 0;
+  padding: 7px;
+}
+.researchChartControls {
+  display: flex;
+  gap: 6px;
+}
+.researchChartControls button.selected {
+  color: var(--cyan);
+  border-color: color-mix(in srgb, var(--cyan) 45%, var(--line));
+  background: color-mix(in srgb, var(--cyan) 10%, var(--panel));
+}
+.researchChartSummary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.researchChartSummary > div {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.researchChartSummary small {
+  color: var(--muted);
+  font-size: 9px;
+}
+.researchChartSummary strong {
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+}
+.researchChartCard {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 9px;
+  overflow: hidden;
+}
+.researchChartCard > strong {
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.researchChartSvg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.researchChartSvg line {
+  stroke: color-mix(in srgb, var(--line) 75%, transparent);
+  stroke-width: 1;
+}
+.researchChartSvg text {
+  fill: var(--muted);
+  font-size: 10px;
+}
+.researchChartSvg .researchChartZero {
+  stroke: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+.researchChartBar {
+  fill: color-mix(in srgb, var(--cyan) 80%, #6989ff);
+}
+.researchChartLine {
+  fill: none;
+  stroke: var(--cyan);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 3;
+}
+.researchChartPoint {
+  fill: var(--cyan);
+  stroke: var(--panel);
+  stroke-width: 2;
+}
+.researchChartSvg .researchChartLabel {
+  font-size: 9px;
+}
+.researchNotes {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  gap: 9px;
+}
+.researchNotes textarea {
+  flex: 1;
+  width: 100%;
+  min-height: 120px;
+  resize: none;
+  padding: 10px;
+  line-height: 1.5;
+}
+.researchNotesHint {
+  line-height: 1.4;
+}
+.researchAI {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  gap: 8px;
+}
+.researchAIQuick {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.researchAIQuick button,
+.researchAIComposer > div > button {
+  min-height: 28px;
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--panel) 76%, var(--cyan) 8%);
+  font-size: 10px;
+}
+.researchAIQuick button:disabled,
+.researchAIComposer > div > button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.researchAIExamples {
+  position: relative;
+  flex: none;
+}
+.researchAIExamplesToggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 29px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--panel) 76%, var(--cyan) 7%);
+  font-size: 10px;
+}
+.researchAIExamplesToggle > svg {
+  color: var(--cyan);
+}
+.researchAIExamplesToggle > span {
+  color: color-mix(in srgb, var(--muted) 78%, transparent);
+  font-size: 9px;
+}
+.researchAIExampleList {
+  position: absolute;
+  z-index: 4;
+  top: calc(100% + 5px);
+  left: 0;
+  display: grid;
+  min-width: 220px;
+  gap: 3px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  box-shadow: 0 8px 24px #0006;
+}
+.researchAIExampleList button {
+  justify-content: flex-start;
+  min-height: 30px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  color: var(--muted);
+  text-align: left;
+  font-size: 11px;
+}
+.researchAIExampleList button:hover {
+  color: var(--cyan);
+  background: color-mix(in srgb, var(--cyan) 10%, var(--panel));
+}
+.researchAIExampleList button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.researchDataSwitch {
+  display: flex;
+  flex: none;
+  align-self: flex-start;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--panel) 80%, var(--bg));
+}
+.researchDataSwitch button {
+  min-height: 28px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.researchDataSwitch button.selected {
+  color: var(--cyan);
+  background: color-mix(in srgb, var(--cyan) 12%, var(--panel));
+}
+.researchLibrary {
+  display: grid;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.researchAIConversation {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 90px;
+  gap: 8px;
+  overflow: auto;
+  padding: 2px 2px 8px;
+  scrollbar-width: thin;
+}
+.researchAIMessage {
+  max-width: 96%;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel) 84%, var(--bg));
+  overflow-wrap: anywhere;
+}
+.researchAIMessage.user {
+  align-self: flex-end;
+  border-color: color-mix(in srgb, var(--cyan) 22%, var(--line));
+  background: color-mix(in srgb, var(--cyan) 8%, var(--panel));
+}
+.researchAIMessage.assistant {
+  align-self: flex-start;
+}
+.researchAIMessage > small {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.researchAIMessage > div {
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.researchAIMessage .messageCode {
+  max-width: 100%;
+  overflow: auto;
+  margin: 6px 0;
+  padding: 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg) 82%, #000);
+  white-space: pre;
+}
+.researchAIMessage code {
+  padding: 1px 3px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bg) 78%, #858cff 12%);
+  font-family: Consolas, monospace;
+  font-size: 0.92em;
+}
+.researchAIMessage .messageLink {
+  display: inline;
+  padding: 0;
+  color: var(--cyan);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+.researchAIWelcome {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  flex: 1;
+  gap: 7px;
+  color: var(--muted);
+  text-align: center;
+}
+.researchAIWelcome > svg {
+  color: var(--cyan);
+}
+.researchAIWelcome strong {
+  color: inherit;
+  font-size: 12px;
+}
+.researchAIWelcome span {
+  max-width: 245px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.researchAIComposer {
+  display: grid;
+  flex: none;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel) 84%, var(--bg));
+}
+.researchAIComposer textarea {
+  width: 100%;
+  min-height: 56px;
+  max-height: 130px;
+  resize: vertical;
+  padding: 5px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.researchAIComposer > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+.researchAIComposer > div > small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.researchAIComposer > div > .researchAISend {
+  flex: none;
+  color: var(--accent-ink);
+  border-color: var(--cyan);
+  background: var(--cyan);
+}
+.researchAIComposer > div > .researchAISend:disabled {
+  opacity: 0.45;
+}
+.researchAIUnavailable {
+  flex: 1;
+}
+.researchNotice,
+.researchError {
+  flex: none;
+  padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--cyan) 30%, var(--line));
+  border-radius: 8px;
+  color: var(--cyan);
+  background: color-mix(in srgb, var(--cyan) 8%, var(--panel));
+  font-size: 11px;
+}
+.researchError {
+  color: #ff9a9a;
+  border-color: #9c4545;
+}

@@ -12,7 +12,9 @@ import { ExtensionMarketplace } from "./ExtensionMarketplace";
 import { HistoryPage } from "./HistoryPage";
 import { DownloadsPage } from "./DownloadsPage";
 import { Onboarding } from "./Onboarding";
+import { CapsuleWorkspace } from "./CapsuleWorkspace";
 import { LensPanel } from "./LensPanel";
+import { ResearchWorkspace } from "./ResearchWorkspace";
 import { PageError } from "./PageError";
 import { serviceColor } from "./ServiceIcon";
 import { host as shortcutHost } from "./shortcuts.cjs";
@@ -77,6 +79,7 @@ import "./sidebar-style.css";
 import "./downloads.css";
 import "./lens.css";
 import "./onboarding.css";
+import "./capsule-workspace.css";
 
 function accentInk(hex) {
   const channels = hex
@@ -122,6 +125,7 @@ function App() {
   const [importSelected, setImportSelected] = useState({});
   const [importName, setImportName] = useState("");
   const [capsules, setCapsules] = useState([]);
+  const [capsuleScreenOpen, setCapsuleScreenOpen] = useState(false);
   const [capsulePreview, setCapsulePreview] = useState(null);
   const [capsuleSelected, setCapsuleSelected] = useState({});
   const [capsuleExportConfirmation, setCapsuleExportConfirmation] =
@@ -168,6 +172,8 @@ function App() {
           M("");
           Q("Lens");
           setAiPanel(true);
+        } else if (name === "Исследования") {
+          openResearch();
         } else M(name);
         U(false);
         J("");
@@ -179,7 +185,7 @@ function App() {
     () =>
       window.atomFocus?.onLensCapture((payload) => {
         setLensCapture(payload);
-        Q("Lens");
+        Q((current) => (current === "Исследования" ? current : "Lens"));
         setAiPanel(true);
         M("");
         U(false);
@@ -201,6 +207,18 @@ function App() {
   function openLens() {
     Q("Lens");
     setAiPanel(true);
+  }
+  function openResearch() {
+    setCapsuleScreenOpen(false);
+    M("");
+    U(false);
+    J("");
+    Q("Исследования");
+    setAiPanel(true);
+  }
+  function openResearchSearch(query) {
+    openResearch();
+    return act("new", { url: query });
   }
   function closeLensCapture(id) {
     if (id) api.send("lensCaptureCancel", { id }).catch(() => {});
@@ -261,7 +279,11 @@ function App() {
       "demoCapsuleOpen",
       typeof localMetricsEnabled === "boolean" ? { localMetricsEnabled } : {},
     );
-    if (result?.ok) M("");
+    if (result?.ok) {
+      M("");
+      setCapsuleScreenOpen(false);
+    }
+    return result;
   }
   function closeSwitchImport() {
     if (importPreview)
@@ -273,7 +295,8 @@ function App() {
   async function openCapsules() {
     const list = await act("capsulesList");
     if (Array.isArray(list)) setCapsules(list);
-    M("Capsules");
+    setCapsuleScreenOpen(true);
+    M("");
   }
   async function startCapsuleSave() {
     const preview = await act("capsulePreview");
@@ -372,7 +395,7 @@ function App() {
     if (result?.ok) {
       setSavedCapsuleDraft(null);
       setCapsuleExportConfirmation(null);
-      M("Capsules");
+      M("");
     }
   }
   function closeStoredCapsuleExport() {
@@ -380,7 +403,7 @@ function App() {
       api.send("capsuleCancel", { id: savedCapsuleDraft.id }).catch(() => {});
     setSavedCapsuleDraft(null);
     setCapsuleExportConfirmation(null);
-    M("Capsules");
+    M("");
   }
   async function refreshCapsules() {
     const list = await act("capsulesList");
@@ -456,7 +479,7 @@ function App() {
           y: r.y,
           width: r.width,
           height: r.height,
-          visible: !modal && !menu && !tool,
+          visible: !capsuleScreenOpen && !modal && !menu && !tool,
         })
         .catch(() => {});
     };
@@ -468,11 +491,12 @@ function App() {
       o.disconnect();
       window.removeEventListener("resize", send);
     };
-  }, [!!s, modal, menu, tool, panel, dev, t?.id]);
+  }, [!!s, modal, menu, tool, panel, dev, capsuleScreenOpen, t?.id]);
   useEffect(() => {
     const key = (e) => {
       if (e.key === "Escape") {
         if (findOpen) closeFind();
+        if (!modal && !tool) setCapsuleScreenOpen(false);
         M("");
         U(false);
         J("");
@@ -684,6 +708,37 @@ function App() {
     }).then(() => B(false));
     setFiles([]);
   }
+  async function runResearchAI(p, researchContext = "") {
+    if (t.private || busy) return;
+    let context = researchContext;
+    if (s.settings.context && !local) {
+      try {
+        const page = await api.send("contextPreview", { id: t.id });
+        if (page?.text)
+          context = [
+            context,
+            `Текст открытой страницы:\n${page.text}`,
+          ]
+            .filter(Boolean)
+            .join("\n\n---\n\n");
+      } catch {
+        // Continue with the explicitly selected project materials.
+      }
+    }
+    B(true);
+    try {
+      await act("ai", {
+        prompt: p,
+        context: "",
+        attachments: context
+          ? [{ name: "research-context.txt", text: context.slice(0, 24000) }]
+          : [],
+        mode: s.settings.aiMode,
+      });
+    } finally {
+      B(false);
+    }
+  }
   function diagnoseConsole() {
     if (t.private) return;
     const text = (s.logs || [])
@@ -767,6 +822,8 @@ function App() {
     ["Настройки", Settings],
     ["Заметки", FileText],
     ["База знаний", BookOpen],
+    ["Исследования", Search],
+    ["Capsule", Layers],
   ];
   const listingId = storeLinks.storeListingId(t.url);
   const listingInstalled =
@@ -1292,9 +1349,13 @@ function App() {
                 <button
                   key={n}
                   title={n}
-                  onClick={() =>
-                    n === "Магазин расширений" ? act("marketplace") : open(n)
-                  }
+                  onClick={() => {
+                    if (n === "Исследования") {
+                      openResearch();
+                    } else if (n === "Capsule") openCapsules();
+                    else if (n === "Магазин расширений") act("marketplace");
+                    else open(n);
+                  }}
                 >
                   <I size={20} />
                   <span>{n}</span>
@@ -1328,8 +1389,36 @@ function App() {
           </aside>
         )}
         <main>
-          <div ref={area} className="page" style={local ? { zoom } : undefined}>
-            {t.error ? (
+          <div
+            ref={area}
+            className={"page" + (capsuleScreenOpen ? " capsulePage" : "")}
+            style={!capsuleScreenOpen && local ? { zoom } : undefined}
+          >
+            {capsuleScreenOpen ? (
+              <CapsuleWorkspace
+                capsules={capsules}
+                workspaceName={w.name}
+                onClose={() => setCapsuleScreenOpen(false)}
+                onSave={startCapsuleSave}
+                onDemo={openDemoCapsule}
+                onRestore={(capsule) => {
+                  setCapsuleTarget(capsule);
+                  setCapsuleName(
+                    (capsule.workspaceName || capsule.title).slice(0, 40),
+                  );
+                  M("Восстановить Capsule");
+                }}
+                onRename={(capsule) => {
+                  setCapsuleEdit(capsule);
+                  M("Изменить Capsule");
+                }}
+                onExport={(capsule) => startStoredCapsuleExport(capsule.id)}
+                onDelete={(capsule) => {
+                  setCapsuleTarget(capsule);
+                  M("Удалить Capsule");
+                }}
+              />
+            ) : t.error ? (
               <PageError
                 tab={t}
                 settings={s.settings}
@@ -1373,7 +1462,7 @@ function App() {
               />
             ) : null}
           </div>
-          {dev ? (
+          {!capsuleScreenOpen && dev ? (
             <section className="dev">
               <div className="devhead">
                 {[
@@ -1434,16 +1523,24 @@ function App() {
             </section>
           ) : null}
         </main>
-        {panel && (
+        {panel && !capsuleScreenOpen && (
           <aside className="ai">
             <div className="aititle">
               {mode === "Lens" ? (
                 <BookOpen size={24} />
+              ) : mode === "Исследования" ? (
+                <Search size={23} />
               ) : (
                 <Sparkles size={24} />
               )}
-              <b>{mode === "Lens" ? "Atom Lens" : "AI Workspace"}</b>
-              {mode !== "Lens" && (
+              <b>
+                {mode === "Lens"
+                  ? "Atom Lens"
+                  : mode === "Исследования"
+                    ? "Исследования"
+                    : "AI Workspace"}
+              </b>
+              {mode !== "Lens" && mode !== "Исследования" && (
                 <button onClick={() => open("Настройки AI")}>
                   <Pin size={17} />
                 </button>
@@ -1452,21 +1549,67 @@ function App() {
                 <X size={19} />
               </button>
             </div>
-            <div className="aitabs">
-              {["Чат", "Агент", "Инструменты", "Lens"].map((x) => (
-                <button
-                  key={x}
-                  className={mode === x ? "chosen" : ""}
-                  onClick={() => Q(x)}
+            {mode === "Исследования" ? (
+              <div className="aitabs aitabsCompact">
+                <span>AI-инструмент</span>
+                <select
+                  className="aiModePicker"
+                  aria-label="Переключить AI-инструмент"
+                  value={mode}
+                  onChange={(event) => Q(event.target.value)}
                 >
-                  {x}
-                </button>
-              ))}
-            </div>
+                  {["Чат", "Агент", "Инструменты", "Lens", "Исследования"].map(
+                    (item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </div>
+            ) : (
+              <div className="aitabs">
+                {["Чат", "Агент", "Инструменты", "Lens", "Исследования"].map((x) => (
+                  <button
+                    key={x}
+                    className={mode === x ? "chosen" : ""}
+                    onClick={() => Q(x)}
+                  >
+                    {x}
+                  </button>
+                ))}
+              </div>
+            )}
             {mode === "Lens" ? (
               <LensPanel
                 workspace={w}
                 act={act}
+                capture={lensCapture}
+                error={error}
+                onCaptureHandled={closeLensCapture}
+              />
+            ) : mode === "Исследования" ? (
+              <ResearchWorkspace
+                workspace={w}
+                currentTab={t}
+                notes={w.notes || ""}
+                act={act}
+                onSearch={openResearchSearch}
+                onAskAI={runResearchAI}
+                aiConversations={s.conversations || []}
+                aiStream={
+                  stream?.workspaceId === w.id &&
+                  stream?.threadId === w.activeThread
+                    ? stream.text
+                    : ""
+                }
+                aiBusy={busy}
+                onCancelAI={() => act("cancelAI")}
+                renderMessage={(text) => (
+                  <Message text={text} open={(url) => act("new", { url })} />
+                )}
+                pageContextEnabled={s.settings.context}
+                privateTab={t.private}
                 capture={lensCapture}
                 error={error}
                 onCaptureHandled={closeLensCapture}
@@ -1786,7 +1929,6 @@ function App() {
                     : modal === "Сохранить Capsule"
                       ? "switchImportDialog capsuleDialog"
                       : [
-                            "Capsules",
                             "Восстановить Capsule",
                             "Изменить Capsule",
                             "Удалить Capsule",
@@ -2114,97 +2256,6 @@ function App() {
                 </button>
               </>
             )}
-            {modal === "Capsules" && (
-              <div className="capsuleList">
-                <p>Локальные снимки текущего пространства.</p>
-                <button onClick={() => openDemoCapsule()}>
-                  Открыть локальную демо-капсулу
-                </button>
-                <button onClick={startCapsuleSave}>Сохранить Capsule</button>
-                {capsules.length ? (
-                  capsules.map((capsule) => (
-                    <article className="capsuleCard" key={capsule.id}>
-                      {capsule.error ? (
-                        <>
-                          <strong>Capsule повреждена</strong>
-                          <small>
-                            Файл не прошёл проверку и не будет восстановлен.
-                          </small>
-                          <button
-                            onClick={async () => {
-                              if (
-                                await act("capsuleDelete", { id: capsule.id })
-                              )
-                                await refreshCapsules();
-                            }}
-                          >
-                            Удалить повреждённый файл
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <strong>{capsule.title}</strong>
-                          <small>
-                            {new Date(capsule.createdAt).toLocaleString()} ·{" "}
-                            {capsule.counts.tabs} вкладок ·{" "}
-                            {capsule.counts.bookmarks} закладок ·{" "}
-                            {capsule.counts.notes} заметок ·{" "}
-                            {capsule.counts.tasks} задач
-                            {capsule.counts.knowledge
-                              ? ` · ${capsule.counts.knowledge} документов`
-                              : ""}
-                          </small>
-                          {capsule.description && <p>{capsule.description}</p>}
-                          <div className="capsuleActions">
-                            <button
-                              onClick={() => {
-                                setCapsuleTarget(capsule);
-                                setCapsuleName(
-                                  (
-                                    capsule.workspaceName || capsule.title
-                                  ).slice(0, 40),
-                                );
-                                M("Восстановить Capsule");
-                              }}
-                            >
-                              Открыть в новом пространстве
-                            </button>
-                            <button
-                              onClick={() => {
-                                setCapsuleEdit(capsule);
-                                M("Изменить Capsule");
-                              }}
-                            >
-                              Переименовать
-                            </button>
-                            <button
-                              onClick={() =>
-                                startStoredCapsuleExport(capsule.id)
-                              }
-                            >
-                              Экспорт
-                            </button>
-                            <button
-                              onClick={() => {
-                                setCapsuleTarget(capsule);
-                                M("Удалить Capsule");
-                              }}
-                            >
-                              Удалить
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </article>
-                  ))
-                ) : (
-                  <p>
-                    Снимков пока нет. Сохраните первый, чтобы вернуться к
-                    проекту позже.
-                  </p>
-                )}
-              </div>
-            )}
             {modal === "Экспорт Capsule" && savedCapsuleDraft && (
               <div className="capsuleDraftEditor">
                 <p>
@@ -2470,7 +2521,7 @@ function App() {
                         setCapsulePreview(null);
                         setCapsuleSelected({});
                         await refreshCapsules();
-                        M("Capsules");
+                        M("");
                       }
                     }}
                   >
@@ -2515,6 +2566,7 @@ function App() {
                   });
                   if (result?.ok) {
                     setCapsuleTarget(null);
+                    setCapsuleScreenOpen(false);
                     M("");
                   }
                 }}
@@ -2549,7 +2601,7 @@ function App() {
                   if (result) {
                     await refreshCapsules();
                     setCapsuleEdit(null);
-                    M("Capsules");
+                    M("");
                   }
                 }}
               >
@@ -2584,15 +2636,16 @@ function App() {
             {modal === "Удалить Capsule" && capsuleTarget && (
               <>
                 <p>
-                  Удалить файл снимка «{capsuleTarget.title}»? Исходное рабочее
-                  пространство останется без изменений.
+                  Удалить файл снимка «
+                  {capsuleTarget.title || "Повреждённая Capsule"}»? Исходное
+                  рабочее пространство останется без изменений.
                 </p>
                 <button
                   onClick={async () => {
                     if (await act("capsuleDelete", { id: capsuleTarget.id })) {
                       setCapsuleTarget(null);
                       await refreshCapsules();
-                      M("Capsules");
+                      M("");
                     }
                   }}
                 >

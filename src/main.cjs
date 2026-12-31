@@ -83,6 +83,7 @@ const {
 } = require("./site-security.cjs");
 const { scrollbarCss } = require("./scrollbars.cjs");
 const { GitHubUpdater } = require("./github-updater.cjs");
+const { browserUserAgent } = require("./browser-user-agent.cjs");
 const updateConfig = require("./update-config.json");
 const extensions = require("./extensions.cjs");
 const { exportTheme, importTheme } = require("./appearance.cjs");
@@ -91,6 +92,10 @@ const {
   browserPatch,
   networkDecision,
 } = require("./browser-settings.cjs");
+app.userAgentFallback = browserUserAgent(
+  process.platform,
+  process.versions.chrome,
+);
 const hasInstanceLock = process.env.ATOM_SMOKE
   ? true
   : app.requestSingleInstanceLock();
@@ -118,7 +123,10 @@ let updater = null;
 let localMetrics = null;
 let accountSession = null;
 const DEFAULT_ACCOUNT_API_BASE = "https://identity.atgex.tech";
-const accountApiBase = DEFAULT_ACCOUNT_API_BASE;
+const DEVELOPMENT_ACCOUNT_API_BASE = "http://127.0.0.1:4310";
+const accountApiBase = app.isPackaged
+  ? DEFAULT_ACCOUNT_API_BASE
+  : DEVELOPMENT_ACCOUNT_API_BASE;
 let accountStorageAvailable = false;
 const watchedSessions = new WeakSet();
 const extensionSessions = new WeakMap();
@@ -598,6 +606,14 @@ async function openExtensionPopup(id) {
     old.focus();
     return;
   }
+  const currentTab = active();
+  const currentContents = currentTab && views.get(currentTab.id)?.webContents;
+  if (
+    currentContents &&
+    !currentContents.isDestroyed() &&
+    /^https?:\/\//i.test(currentTab.url)
+  )
+    currentContents.focus();
   const popupWin = new BrowserWindow({
     parent: win,
     show: false,
@@ -627,7 +643,15 @@ async function openExtensionPopup(id) {
   popupWin.on("closed", () => extensionPopups.delete(id));
   try {
     await popupWin.loadURL(url.href);
-    if (!popupWin.isDestroyed() && !process.env.ATOM_SMOKE) popupWin.show();
+    if (!popupWin.isDestroyed() && !process.env.ATOM_SMOKE) {
+      if (
+        currentContents &&
+        !currentContents.isDestroyed() &&
+        active()?.id === currentTab.id
+      )
+        currentContents.focus();
+      popupWin.showInactive();
+    }
     return popupWin;
   } catch (e) {
     if (!popupWin.isDestroyed()) popupWin.close();
@@ -745,7 +769,11 @@ function recordMetric(name) {
   }
 }
 function accountTokenFile() {
-  return path.join(app.getPath("userData"), "account-session.bin");
+  const file =
+    new URL(accountApiBase).origin === new URL(DEFAULT_ACCOUNT_API_BASE).origin
+      ? "account-session.bin"
+      : "account-session-development.bin";
+  return path.join(app.getPath("userData"), file);
 }
 async function saveAccountSession() {
   if (!accountSession) {
@@ -787,12 +815,12 @@ async function loadAccountSession() {
       savedOrigin = new URL(accountSession.apiBase || DEFAULT_ACCOUNT_API_BASE)
         .origin;
     } catch {}
-    if (savedOrigin !== DEFAULT_ACCOUNT_API_BASE) {
+    if (savedOrigin !== new URL(accountApiBase).origin) {
       accountSession = null;
       await saveAccountSession();
       return;
     }
-    accountSession.apiBase = DEFAULT_ACCOUNT_API_BASE;
+    accountSession.apiBase = accountApiBase;
     if (
       !(accountSession.access_token || accountSession.accessToken) ||
       !accountSession.user
@@ -859,6 +887,26 @@ function callAccountClient(input) {
 }
 async function accountCall(operation, values = {}) {
   return callAccountClient({ base_url: accountApiBase, operation, ...values });
+}
+function safeBillingExternalUrl(value) {
+  let url;
+  try {
+    url = new URL(value, accountApiBase);
+  } catch {
+    throw Error("Сервис аккаунтов вернул некорректную ссылку оплаты.");
+  }
+  const localApi = new URL(accountApiBase);
+  const isDevelopmentLocalUrl =
+    !app.isPackaged &&
+    url.origin === localApi.origin &&
+    url.protocol === "http:";
+  if (
+    url.username ||
+    url.password ||
+    !(url.protocol === "https:" || isDevelopmentLocalUrl)
+  )
+    throw Error("Ссылка оплаты должна использовать HTTPS.");
+  return url.href;
 }
 function publish() {
   save();
@@ -1944,8 +1992,21 @@ async function init() {
             { ...smokeExtension, id: smokeId, name: "Smoke" },
           ];
           const popup = await openExtensionPopup(smokeId);
-          if (popup.webContents.getTitle() !== "Atom Extension Popup")
+          let popupTitle = popup.webContents.getTitle();
+          for (let i = 0; i < 30 && !popupTitle.endsWith(testTab.url); i++) {
+            await new Promise((r) => setTimeout(r, 100));
+            popupTitle = popup.webContents.getTitle();
+          }
+          if (!popupTitle.startsWith("Atom Extension Popup | "))
             throw Error("Extension popup failed");
+          if (
+            process.env.ATOM_VISUAL_SMOKE &&
+            !popupTitle.endsWith(testTab.url)
+          )
+            throw Error(
+              "Extension popup did not receive the active website: " +
+                popupTitle,
+            );
           popup.close();
           session
             .fromPartition("persist:atom-" + ws().id)
@@ -2364,7 +2425,7 @@ async function init() {
           );
           await new Promise((resolve) => setTimeout(resolve, 200));
           await win.webContents.executeJavaScript(
-            `[...document.querySelectorAll('.dialog button')].find(button => button.textContent.trim() === 'Сохранить Capsule')?.click()`,
+            `[...document.querySelectorAll('.capsuleWorkspaceActions button')].find(button => button.textContent.includes('Сохранить Capsule'))?.click()`,
           );
           await new Promise((resolve) => setTimeout(resolve, 200));
           await win.webContents.executeJavaScript(
@@ -2781,6 +2842,118 @@ ipcMain.handle("atom:action", async (e, type, d = {}) => {
     }
     case "account": {
       const operation = String(d.operation || "");
+      if (operation === "billingPlans") {
+        const result = await accountCall("billingPlans");
+        if (!result.ok)
+          throw Error(result.error || "Не удалось загрузить тарифы Atom Browser");
+        return result.data;
+      }
+      if (
+        [
+          "billingSubscription",
+          "billingCheckout",
+          "billingCancel",
+          "billingPortal",
+          "billingTestDetails",
+          "billingTestComplete",
+        ].includes(operation)
+      ) {
+        if (!accountSession)
+          throw Error("Войдите в Atgex, чтобы управлять подпиской Atom Browser.");
+        const accessToken =
+          accountSession.access_token || accountSession.accessToken;
+        let result;
+        if (operation === "billingSubscription") {
+          result = await accountCall("billingSubscription", {
+            access_token: accessToken,
+          });
+        } else if (operation === "billingCheckout") {
+          const successUrl = new URL(
+              "/account?product=atombrowser&billing=success#subscriptions",
+              accountApiBase,
+            ).href,
+            cancelUrl = new URL(
+              "/account?product=atombrowser&billing=cancel#subscriptions",
+              accountApiBase,
+            ).href;
+          result = await accountCall("billingCheckout", {
+            access_token: accessToken,
+            plan_id: String(d.planId || ""),
+            interval: String(d.interval || "month"),
+            success_url: successUrl,
+            cancel_url: cancelUrl,
+            idempotency_key: randomUUID(),
+          });
+        } else if (operation === "billingCancel") {
+          result = await accountCall("billingCancel", {
+            access_token: accessToken,
+            at_period_end: d.atPeriodEnd === true,
+          });
+        } else if (operation === "billingPortal") {
+          result = await accountCall("billingPortal", {
+            access_token: accessToken,
+          });
+        } else {
+          if (app.isPackaged)
+            throw Error("Тестовая оплата доступна только в режиме разработки.");
+          result = await accountCall(operation, {
+            access_token: accessToken,
+            checkout_id: String(d.checkoutId || ""),
+          });
+        }
+        if (!result.ok && result.status === 401) {
+          accountSession = null;
+          await saveAccountSession();
+          publish();
+        }
+        if (!result.ok)
+          throw Error(result.error || "Не удалось выполнить действие с подпиской");
+        if (operation === "billingCheckout") {
+          const checkoutUrl = safeBillingExternalUrl(result.data.checkoutUrl),
+            checkout = new URL(checkoutUrl),
+            checkoutId = checkout.searchParams.get("checkoutId");
+          if (
+            !app.isPackaged &&
+            checkout.origin === new URL(accountApiBase).origin &&
+            checkout.pathname === "/test-checkout.html" &&
+            checkoutId
+          ) {
+            const details = await accountCall("billingTestDetails", {
+              access_token: accessToken,
+              checkout_id: checkoutId,
+            });
+            if (!details.ok)
+              throw Error(details.error || "Не удалось загрузить тестовый checkout");
+            return { ...result.data, testCheckout: details.data };
+          }
+          await shell.openExternal(checkoutUrl);
+        }
+        if (operation === "billingPortal")
+          await shell.openExternal(
+            safeBillingExternalUrl(result.data.managementUrl),
+          );
+        return result.data;
+      }
+      if (["dataGet", "dataPut", "dataDelete"].includes(operation)) {
+        if (!accountSession)
+          throw Error("Войдите в Atgex, чтобы синхронизировать данные.");
+        const accessToken =
+          accountSession.access_token || accountSession.accessToken;
+        const result = await accountCall(operation, {
+          access_token: accessToken,
+          app_id: String(d.appId || ""),
+          key: String(d.key || ""),
+          ...(operation === "dataPut" ? { value: d.value } : {}),
+        });
+        if (!result.ok && result.status === 401) {
+          accountSession = null;
+          await saveAccountSession();
+          publish();
+        }
+        if (!result.ok)
+          throw Error(result.error || "Не удалось синхронизировать данные");
+        return result.data;
+      }
       if (operation === "logout") {
         try {
           const accessToken =

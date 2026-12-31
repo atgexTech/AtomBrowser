@@ -164,3 +164,194 @@
     grid-column: auto;
   }
 }
+.onboardingCard {
+  position: relative;
+  width: min(720px, 100%);
+  padding: clamp(22px, 4vw, 36px);
+}
+.onboardingDismiss {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+}
+.onboardingBrand {
+  padding-right: 36px;
+}
+.onboardingGuideLabel {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+}
+.onboardingStepHeader {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  margin-top: 23px;
+}
+.onboardingStepIcon {
+  display: grid;
+  flex: 0 0 50px;
+  width: 50px;
+  height: 50px;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  color: var(--accent);
+}
+.onboardingStepHeader small {
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+}
+.onboardingStepHeader h1 {
+  margin: 4px 0 0;
+  font-size: clamp(23px, 3.4vw, 31px);
+}
+.onboardingDescription {
+  margin: 17px 0 0 !important;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.onboardingPopup {
+  margin-top: 20px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--bg) 75%, var(--panel));
+  box-shadow: inset 0 1px #ffffff08;
+}
+.onboardingPopupTop {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 31px;
+  padding: 0 11px;
+  border-bottom: 1px solid var(--line);
+}
+.onboardingPopupTop > span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+.onboardingPopupTop small {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 9px;
+  letter-spacing: 0.09em;
+}
+.onboardingPopupBody {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 62px;
+  padding: 12px 15px;
+}
+.onboardingPopupGlyph {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 15%, var(--panel));
+  color: var(--accent);
+}
+.onboardingPopupBody > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.onboardingPopupBody > div span {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.onboardingDetails {
+  display: grid;
+  gap: 7px;
+  margin: 14px 0 0;
+  padding-left: 20px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.onboardingDetails li::marker {
+  color: var(--accent);
+}
+.onboardingProgress {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 20px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.onboardingDots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.onboardingDots button {
+  width: 8px;
+  height: 8px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--muted) 40%, transparent);
+  transition:
+    width 150ms ease,
+    background 150ms ease;
+}
+.onboardingDots button.current {
+  width: 24px;
+  background: var(--accent);
+}
+.onboardingDots button.done {
+  background: color-mix(in srgb, var(--accent) 62%, var(--muted));
+}
+.onboardingActions {
+  margin-top: 17px;
+}
+.onboardingActions button {
+  min-width: 0;
+  gap: 7px;
+  padding-inline: 10px;
+  font-size: 13px;
+}
+.onboardingActions button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.onboardingActions .onboardingNext {
+  grid-column: 2;
+  justify-self: end;
+  min-width: 125px;
+}
+.onboardingPrivacy {
+  margin-top: 10px;
+}
+.onboardingMetrics {
+  margin-top: 17px;
+}
+@media (max-width: 520px) {
+  .onboardingActions .onboardingNext {
+    grid-column: auto;
+    justify-self: stretch;
+  }
+  .onboardingGuideLabel {
+    display: none;
+  }
+}

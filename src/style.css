@@ -1,5 +1,24 @@
 * {
   box-sizing: border-box;
+  scrollbar-color: #536275 transparent;
+  scrollbar-width: thin;
+}
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: #536275;
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: #7588a0;
+  background-clip: padding-box;
 }
 html,
 body,
@@ -531,6 +550,25 @@ article > p {
   color: white;
   border-bottom: 2px solid #aebede;
 }
+.aitabsCompact {
+  justify-content: space-between;
+  gap: 9px;
+  overflow: hidden;
+  padding-bottom: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.aiModePicker {
+  width: 158px;
+  min-width: 0;
+  height: 27px;
+  padding: 3px 8px;
+  border-color: var(--line);
+  border-radius: 7px;
+  color: var(--cyan);
+  background: color-mix(in srgb, var(--panel) 80%, var(--bg));
+  font-size: 11px;
+}
 .context {
   background: #252f3d;
   border: 1px solid var(--line);
@@ -682,31 +720,6 @@ footer {
 }
 .capsuleDialog {
   width: min(820px, 94vw);
-}
-.capsuleList {
-  display: grid;
-  gap: 10px;
-  min-width: 0;
-}
-.capsuleCard {
-  display: grid;
-  gap: 8px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--panel) 82%, transparent);
-}
-.capsuleCard > small {
-  color: var(--muted);
-}
-.capsuleCard > p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.capsuleActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
 }
 .switchImportPreview {
   display: grid;
